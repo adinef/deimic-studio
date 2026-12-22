@@ -3,11 +3,19 @@
 (function (global) {
   "use strict";
 
-  function runScript(code, env) {
+  // Everything the scripts can see: the clock, the devices and the memory. Time moves only through
+  // advance(), which also finishes what the module does by itself: travel of rollers, timed outputs.
+  // Numbers in env.weather, env.rooms and env.states may be [from, to]: they change over env.duration.
+  function createWorld(env) {
     const events = [];
     const globals = { ...(env.globals || {}) };
     const files = { ...(env.files || {}) };
-    const states = {};
+    const states = { ...(env.states || {}) };
+    const heats = { ...(env.heats || {}) };
+    const tracks = {}; // device id -> what it showed and since when, for drawing
+    const pending = []; // future effects, the earliest first
+    const versions = {}; // a new command for a device cancels its older effects
+    const world = { events, globals, files, tracks, source: "", changed: () => {} };
     const [year, month, day] = env.date.split("-").map(Number);
     const [hour, minute] = env.time.split(":").map(Number);
     const start = Date.UTC(year, month - 1, day, hour, minute);
@@ -15,96 +23,233 @@
 
     const now = () => new Date(start + elapsed);
     const clockHours = (text) => { const [h, m] = text.split(":").map(Number); return h + m / 60; };
+    const missing = (value) => value === undefined || value === null || value === "";
+    function current(value) {
+      if (!Array.isArray(value)) return value;
+      const [from, to] = value;
+      if (missing(from) || missing(to)) return missing(from) ? to : from;
+      const share = env.duration ? Math.min(1, elapsed / env.duration) : 0;
+      return Math.round((Number(from) + (Number(to) - Number(from)) * share) * 10) / 10;
+    }
 
     const devices = env.devices || [];
-    for (const device of devices) states[device.id] = (env.states || {})[device.id];
 
     function find(types, address, number) {
       return devices.find((d) => types.includes(d.type)
         && (address === null || d.address === address) && (number === null || d.number === number));
     }
 
-    function log(text) {
-      if (events.length >= 500) throw new Error("Ponad 500 zdarzeń, przerywam");
-      events.push({ time: now().toISOString().slice(11, 19), text });
+    function log(text, bad = false, color = null) {
+      if (events.length >= (env.eventLimit || 500)) throw new Error(`Ponad ${env.eventLimit || 500} zdarzeń, przerywam`);
+      events.push({ time: now().toISOString().slice(11, 19), text, at: elapsed, source: world.source, ...(bad ? { bad } : {}), ...(color ? { color } : {}) });
     }
 
     const nameOf = (device, fallback) => (device && device.label) || fallback;
+    const say = (device, address, number, text, color) =>
+      log(`${nameOf(device, `nieznane urządzenie (${address}, ${number})`)}: ${text}`, false, color);
+
+    // ---- time
+
+    function later(delay, device, run) {
+      const version = versions[device.id];
+      const at = elapsed + delay;
+      let index = pending.length;
+      while (index > 0 && pending[index - 1].at > at) index -= 1;
+      pending.splice(index, 0, { at, run: () => { if (versions[device.id] === version) run(); } });
+    }
+    const supersede = (device) => { versions[device.id] = (versions[device.id] || 0) + 1; };
+
+    world.elapsed = () => elapsed;
+    world.nextEffect = () => (pending.length ? pending[0].at : Infinity);
+    world.advance = (to) => {
+      while (pending.length && pending[0].at <= to) {
+        const effect = pending.shift();
+        elapsed = effect.at;
+        effect.run();
+      }
+      elapsed = Math.max(elapsed, to);
+    };
+
+    // ---- devices with a value
+
+    function shown(id) {
+      const last = tracks[id] && tracks[id][tracks[id].length - 1];
+      if (!last) return Number(current(states[id])) || 0;
+      const share = last.until > last.at ? Math.min(1, (elapsed - last.at) / (last.until - last.at)) : 1;
+      return last.from + (last.to - last.from) * share;
+    }
+    function record(id, to, fade = 0, extra = {}) {
+      const from = fade ? shown(id) : to;
+      (tracks[id] ||= []).push({ at: elapsed, from, to, until: elapsed + fade, ...extra });
+    }
+    function put(device, value, fade, extra) {
+      if (!extra?.wave) waves[device.id] = false; // any other command ends the wave
+      const before = Number(current(states[device.id])) || 0;
+      record(device.id, value, fade, extra);
+      states[device.id] = value;
+      if (before !== value) world.changed(device.id, before, value);
+    }
 
     // A setter: updates the simulated state and records what happened.
-    function act(types, address, number, value, description) {
+    function act(types, address, number, value, description, fade = 0, extra = {}) {
       const device = find(types, address, number);
-      if (device && value !== undefined) states[device.id] = value;
-      log(`${nameOf(device, `nieznane urządzenie (${address}, ${number})`)}: ${description}`);
+      if (device) supersede(device);
+      if (device && value !== undefined) put(device, value, fade, extra);
+      say(device, address, number, description, extra.color);
+      return device;
     }
 
     function read(types, address, number, fallback) {
       const device = find(types, address, number);
       if (!device) return -1;
-      return states[device.id] === undefined ? fallback : states[device.id];
+      const value = current(states[device.id]);
+      return missing(value) ? fallback : Number(value);
+    }
+
+    const waves = {};
+    const wave = (types, name) => (a, n) => {
+      const device = find(types, a, n);
+      if (device) {
+        supersede(device);
+        waves[device.id] = !waves[device.id];
+        put(device, waves[device.id] ? 100 : 0, 0, { wave: waves[device.id] });
+      }
+      say(device, a, n, device ? `${name} ${waves[device.id] ? "start" : "stop"}` : name);
+    };
+
+    // Nobody asked for it at that moment, so a period says why the light went out.
+    function expire(device) {
+      put(device, 0);
+      if (env.duration) say(device, 0, 0, "wyłączone, minął czas");
+    }
+
+    // On for some time, then off without the script.
+    function timed(device, value, delay, duration) {
+      if (!device) return;
+      const on = () => { put(device, value); later(duration, device, () => expire(device)); };
+      if (delay) later(delay, device, on);
+      else on();
+    }
+
+    function heat(device, on) {
+      const before = heats[device.id] || 0;
+      heats[device.id] = on;
+      record(device.id, on);
+      if (before !== on) world.changed(device.id, before, on);
     }
 
     const weather = (key) => () => {
-      const value = (env.weather || {})[key];
-      return value === undefined || value === null || value === "" ? -100 : Number(value);
+      const value = current((env.weather || {})[key]);
+      return missing(value) ? -100 : Number(value);
     };
 
-    const rollers = { up: [4, "w górę"], down: [5, "w dół"], stop: [1, "stop"] };
-    // A roller takes its travel time to reach an end; opening is in percent, unknown until an end is reached.
-    const moves = {};
-    const openings = {};
+    // ---- rollers: opening in percent, null until an end is reached for the first time
+
+    const rollers = {};
     for (const device of devices) {
-      if (states[device.id] === 4) openings[device.id] = 100;
-      if (states[device.id] === 5) openings[device.id] = 0;
+      if (device.type !== "roller") continue;
+      const code = Number(states[device.id]) || 0;
+      rollers[device.id] = { code, open: { 4: 100, 5: 0 }[code] ?? null, direction: null };
     }
-    function settle(device) {
-      const move = device && moves[device.id];
-      if (!move) return;
-      const up = move.direction === "up";
-      const share = ((elapsed - move.at) / 1000 / ((up ? device.travelUp : device.travelDown) || 20)) * 100;
-      const from = openings[device.id];
-      move.at = elapsed;
-      move.share += share;
-      if (from !== undefined) openings[device.id] = Math.min(100, Math.max(0, from + (up ? share : -share)));
-      if (move.share >= 100 || openings[device.id] === (up ? 100 : 0)) {
-        openings[device.id] = up ? 100 : 0;
-        states[device.id] = up ? 4 : 5;
-        delete moves[device.id];
-      }
+    const directions = { up: "w górę", down: "w dół", stop: "stop" };
+
+    function drive(device, direction) {
+      const roller = rollers[device.id];
+      halt(device);
+      const up = direction === "up";
+      const end = up ? 100 : 0;
+      if (roller.open === end) return;
+      const share = roller.open === null ? 1 : Math.abs(end - roller.open) / 100;
+      const travel = ((up ? device.travelUp : device.travelDown) || 20) * 1000 * share;
+      Object.assign(roller, { direction, at: elapsed, until: elapsed + travel, from: roller.open });
+      const from = roller.open ?? 100 - end;
+      (tracks[device.id] ||= []).push({ at: elapsed, from, to: end, until: elapsed + travel });
+      later(travel, device, () => { Object.assign(roller, { open: end, direction: null }); });
+    }
+    function halt(device) {
+      const roller = rollers[device.id];
+      supersede(device);
+      if (!roller.direction) return;
+      const share = (elapsed - roller.at) / (roller.until - roller.at);
+      const end = roller.direction === "up" ? 100 : 0;
+      if (roller.from !== null) roller.open = roller.from + (end - roller.from) * share;
+      const seen = roller.open ?? (100 - end) + (2 * end - 100) * share;
+      Object.assign(roller, { direction: null, code: 1 });
+      (tracks[device.id] ||= []).push({ at: elapsed, from: seen, to: seen, until: elapsed });
+    }
+    function rollerState(device) {
+      const { direction, open, code } = rollers[device.id];
+      if (direction) return direction === "up" ? 2 : 3;
+      if (open === 100) return 4;
+      return open === 0 ? 5 : code;
     }
     const roller = (direction) => (a, n) => {
       const device = find(["roller"], a, n);
-      settle(device);
-      let text = rollers[direction][1];
+      let text = directions[direction];
       if (device && direction === "stop") {
-        if (moves[device.id]) states[device.id] = 1;
-        delete moves[device.id];
-        if (openings[device.id] !== undefined) text += `, otwarta w ok. ${Math.round(openings[device.id])} %`;
-      } else if (device && states[device.id] !== rollers[direction][0]) {
-        moves[device.id] = { direction, at: elapsed, share: 0 };
-        states[device.id] = direction === "up" ? 2 : 3;
-        settle(device);
-      }
-      act(["roller"], a, n, undefined, text);
+        halt(device);
+        if (rollers[device.id].open !== null) text += `, otwarta w ok. ${Math.round(rollers[device.id].open)} %`;
+      } else if (device) drive(device, direction);
+      say(device, a, n, text);
     };
     const rollerOrStop = (direction) => (a, n) => {
       const device = find(["roller"], a, n);
-      settle(device);
-      roller(device && moves[device.id] ? "stop" : direction)(a, n);
+      roller(device && rollers[device.id].direction ? "stop" : direction)(a, n);
     };
-    const groupRollers = (direction) => (groups, levels, rooms, subgroup) =>
-      log(`Grupa rolet (${groups}), piętra ${levels}, pokoje ${rooms}, strony ${subgroup}: ${rollers[direction][1]}`);
+    const steps = {};
+    const rollerStep = (a, n) => {
+      const device = find(["roller"], a, n);
+      if (device && rollers[device.id].direction) return roller("stop")(a, n);
+      const id = device ? device.id : "";
+      steps[id] = steps[id] || (device && rollers[device.id].open === 100 ? "down" : "up");
+      roller(steps[id])(a, n);
+      steps[id] = steps[id] === "up" ? "down" : "up";
+      return undefined;
+    };
+
+    // The data has no group of a device, so a group command reaches every such device in the given rooms.
+    const ALL = 0xFFFFFFFE;
+    function inRooms(types, levels, rooms) {
+      if (!env.places) return [];
+      return devices.filter((device) => {
+        if (!types.includes(device.type)) return false;
+        const place = env.places.find((p) => p.id === device.placeId);
+        if (!place) return levels === ALL && rooms === ALL;
+        return Boolean((levels >>> place.levelId) & (rooms >>> place.roomId) & 1);
+      });
+    }
+    const groupRollers = (direction) => (groups, levels, rooms, subgroup) => {
+      for (const device of inRooms(["roller"], levels, rooms)) {
+        if (direction === "stop") halt(device);
+        else drive(device, direction);
+      }
+      log(`Grupa rolet (${groups}), piętra ${levels}, pokoje ${rooms}, strony ${subgroup}: ${directions[direction]}`);
+    };
+
+    // What a person does in the simulation: flips a switch, moves a roller.
+    world.touch = (id, value) => {
+      const device = devices.find((d) => d.id === id);
+      if (!device) return;
+      supersede(device);
+      if (device.type === "heating") heat(device, value);
+      else if (device.type !== "roller") put(device, value);
+      else if (elapsed) drive(device, value ? "up" : "down");
+      else {
+        Object.assign(rollers[id], { open: value, direction: null });
+        record(id, value);
+      }
+    };
 
     const api = {
-      sleep: (s) => { elapsed += s * 1000; },
-      msleep: (ms) => { elapsed += ms; },
+      sleep: (s) => world.sleep(s * 1000),
+      msleep: (ms) => world.sleep(ms),
       get_serial: () => "SYMULATOR",
       get_input: (a, n) => read(["input"], a, n, 0),
       get_output: (a, n) => read(["output"], a, n, 0),
       get_dimmer: (a, n) => read(["dimmer", "rgb"], a, n, 0),
-      get_roller: (a, n) => { settle(find(["roller"], a, n)); return read(["roller"], a, n, 0); },
+      get_roller: (a, n) => { const device = find(["roller"], a, n); return device ? rollerState(device) : -1; },
       get_recuperator: (a, n) => read(["recuperator"], a, n, 0),
-      get_heat: (a, n) => read(["heating"], a, n, 0),
+      get_heat: (a, n) => { const device = find(["heating"], a, n); return device ? Number(heats[device.id]) || 0 : -1; },
       get_water: (a, n) => read(["watering"], a, n, 0),
       get_counter_value: (a, n) => read(["counter"], a, n, 0),
       get_modbus_register: (d, r) => [read(["modbus"], d, r, 0)],
@@ -113,8 +258,8 @@
         return value === -1 ? -100 : value;
       },
       get_temperature_room: (level, room) => {
-        const value = (env.rooms || {})[`${level},${room}`];
-        return value === undefined || value === "" ? -100 : Number(value);
+        const value = current((env.rooms || {})[`${level},${room}`]);
+        return missing(value) ? -100 : Number(value);
       },
 
       set_output_on: (a, n) => act(["output"], a, n, 1, "włączone"),
@@ -123,35 +268,44 @@
         const on = read(["output"], a, n, 0) === 1 ? 0 : 1;
         act(["output"], a, n, on, on ? "włączone" : "wyłączone");
       },
-      set_output_set: (a, n, off, on) => act(["output"], a, n, off ? undefined : 1,
-        `${off ? `za ${off / 10} s ` : ""}włączone na ${on / 10} s`),
-      set_dimmer_set: (a, n, v, t) => act(["dimmer", "rgb"], a, n, v, `${v} % w ${t / 100} s`),
-      set_dimmer_settime: (a, n, v, t, hold) =>
-        act(["dimmer", "rgb"], a, n, v, `${v} % w ${t / 100} s, zgaśnie po ${hold} s`),
+      set_output_set: (a, n, off, on) => timed(act(["output"], a, n, undefined,
+        `${off ? `za ${off / 10} s ` : ""}włączone na ${on / 10} s`), 1, off * 100, on * 100),
+      set_dimmer_set: (a, n, v, t) => act(["dimmer", "rgb"], a, n, v, `${v} % w ${t / 100} s`, t * 10),
+      set_dimmer_settime: (a, n, v, t, hold) => {
+        const device = act(["dimmer", "rgb"], a, n, v, `${v} % w ${t / 100} s, zgaśnie po ${hold} s`, t * 10);
+        if (device) later(t * 10 + hold * 1000, device, () => expire(device));
+      },
       set_dimmer_toggle: (a, n, v, t) => {
         const next = read(["dimmer", "rgb"], a, n, 0) > 0 ? 0 : v;
-        act(["dimmer", "rgb"], a, n, next, `${next} % w ${t / 100} s`);
+        act(["dimmer", "rgb"], a, n, next, `${next} % w ${t / 100} s`, t * 10);
       },
-      set_dimmer_wavergb: (a, n) => act(["rgb"], a, n, undefined, "fala RGB start/stop"),
-      set_dimmer_wave: (a, n) => act(["dimmer"], a, n, undefined, "fala start/stop"),
-      set_dimmer_set3x: (a, r, tr, g, tg, b) => act(["rgb"], a, null, undefined, `kolor R ${r}, G ${g}, B ${b}`),
+      set_dimmer_wavergb: wave(["rgb"], "fala RGB"),
+      set_dimmer_wave: wave(["dimmer"], "fala"),
+      set_dimmer_set3x: (a, r, tr, g, tg, b) => act(["rgb"], a, null, Math.max(r, g, b),
+        `kolor R ${r}, G ${g}, B ${b}`, Math.max(tr, tg) * 10, { color: [r, g, b] }),
       set_roller_up: roller("up"),
       set_roller_down: roller("down"),
       set_roller_stop: roller("stop"),
       set_roller_upstop: rollerOrStop("up"),
       set_roller_downstop: rollerOrStop("down"),
-      set_roller_step: (a, n) => act(["roller"], a, n, undefined, "kolejny krok"),
+      set_roller_step: rollerStep,
       set_roller_groupup: groupRollers("up"),
       set_roller_groupdown: groupRollers("down"),
       set_roller_groupstop: groupRollers("stop"),
-      set_group: (groups, levels, rooms, subgroup, v) =>
-        log(`Grupa świateł (${groups}), piętra ${levels}, pokoje ${rooms}: ${v} %`),
+      set_group: (groups, levels, rooms, subgroup, v) => {
+        for (const device of inRooms(["output", "dimmer", "rgb"], levels, rooms)) {
+          supersede(device);
+          put(device, device.type === "output" ? Number(v > 0) : v);
+        }
+        log(`Grupa świateł (${groups}), piętra ${levels}, pokoje ${rooms}: ${v} %`);
+      },
       set_recuperatorset: (a, n, v) => act(["recuperator"], a, n, v, `bieg ${v}`),
       set_recuperatorstop: (a, n) => act(["recuperator"], a, n, 0, "stop"),
       set_climaon: (a, n) => act(["climate"], a, n, 1, "włączona"),
       set_climaoff: (a, n) => act(["climate"], a, n, 0, "wyłączona"),
+      set_modbus_register: (a, n, type, v) => act(["modbus"], a, n, v, `zapis ${v}`),
       set_heatprofile: (a, n, v) => act(["heating"], a, n, undefined, `profil ${["wyłączone", "eco", "komfort", "max"][v]}`),
-      set_water_on: (a, n, minutes) => act(["watering"], a, n, 1, `podlewa ${minutes} min`),
+      set_water_on: (a, n, minutes) => timed(act(["watering"], a, n, undefined, `podlewa ${minutes} min`), 1, 0, minutes * 60000),
       set_water_off: (a, n) => act(["watering"], a, n, 0, "podlewanie wyłączone"),
       set_water_block: (until) => log(`Podlewanie zablokowane na ${Math.round((until - api.get_time_t()) / 3600)} h`),
 
@@ -216,15 +370,107 @@
     });
     const integer = { parseInt: (s) => Math.trunc(Number(s)), valueOf: (s) => Math.trunc(Number(s)) };
 
+    world.scope = { ...api, Math: math, Integer: integer };
+    world.log = log;
+    return world;
+  }
+
+  // One run of one script; waiting just moves the clock.
+  function runScript(code, env) {
+    const world = createWorld(env);
+    world.sleep = (ms) => world.advance(world.elapsed() + ms);
     let error = null;
     try {
-      const names = [...Object.keys(api), "Math", "Integer"];
-      new Function(...names, code)(...Object.values(api), math, integer);
+      new Function(...Object.keys(world.scope), code)(...Object.values(world.scope));
     } catch (problem) {
       error = String(problem.message || problem);
     }
-    return { events, globals, files, states, error };
+    return { events: world.events, globals: world.globals, files: world.files, error };
   }
 
+  const Generator = Object.getPrototypeOf(function* () {}).constructor;
+  const WAITS = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/.*|\/\*[\s\S]*?\*\/|\bm?sleep\s*\(/g;
+
+  // Many scripts over a period. Each one gives way while it waits, so they overlap as on the module.
+  // scripts: [{ id, name, code, trigger: { kind: every|daily|start|on|off, minutes, time, device } }]
+  // touches: [{ at, device, value }] in milliseconds from the start
+  function runPeriod({ scripts, touches = [], ...env }) {
+    const world = createWorld({ eventLimit: 3000, ...env });
+    const names = Object.keys(world.scope);
+    const values = Object.values(world.scope);
+    const tasks = [];
+    let order = 0;
+    let steps = 0;
+    let error = null;
+    world.sleep = (ms) => Math.max(0, Number(ms) || 0);
+    const plan = (at, run) => tasks.push({ at, run, order: order += 1 });
+
+    function fail(script, problem) {
+      script.broken = true;
+      world.log(`Błąd w skrypcie: ${problem.message || problem}`, true);
+    }
+    function resume(script, body) {
+      if (script.broken) return;
+      world.source = script.name;
+      try {
+        const { done, value } = body.next();
+        if (!done) plan(world.elapsed() + value, () => resume(script, body));
+      } catch (problem) {
+        fail(script, problem);
+      } finally {
+        world.source = "";
+      }
+    }
+    const launch = (script) => { if (!script.broken) resume(script, script.body(...values)); };
+
+    const [hour, minute] = env.time.split(":").map(Number);
+    for (const { at, device, value } of touches) plan(at, () => world.touch(device, value));
+    for (const script of scripts) {
+      world.source = script.name;
+      try {
+        script.body = new Generator(...names, script.code.replace(WAITS, (part) => (/^m?sleep/.test(part) ? `yield ${part}` : part)));
+      } catch (problem) {
+        fail(script, problem);
+      }
+      world.source = "";
+      const { kind, minutes, time } = script.trigger;
+      const repeat = (at, period) => plan(at, () => { launch(script); repeat(at + period, period); });
+      if (kind === "start") plan(0, () => launch(script));
+      if (kind === "every") repeat(0, Math.max(1, Number(minutes) || 1) * 60000);
+      if (kind === "daily" && time) {
+        const [h, m] = time.split(":").map(Number);
+        repeat((((h - hour) * 60 + m - minute + 1440) % 1440) * 60000, 86400000);
+      }
+    }
+    world.changed = (id, before, after) => {
+      for (const script of scripts) {
+        const { kind, device } = script.trigger;
+        if (device === id && ((kind === "on" && !before && after) || (kind === "off" && before && !after))) {
+          plan(world.elapsed(), () => launch(script));
+        }
+      }
+    };
+
+    try {
+      while (tasks.length) {
+        let next = 0;
+        for (let i = 1; i < tasks.length; i += 1) {
+          if (tasks[i].at < tasks[next].at || (tasks[i].at === tasks[next].at && tasks[i].order < tasks[next].order)) next = i;
+        }
+        const at = Math.min(tasks[next].at, world.nextEffect());
+        if (at > env.duration) break;
+        if ((steps += 1) > 300000) throw new Error("Za dużo kroków, skróć przedział albo wydłuż przerwy w pętlach");
+        world.advance(at);
+        // An effect may have started a script that comes first now.
+        if (tasks[next].at === at) tasks.splice(next, 1)[0].run();
+      }
+      world.advance(env.duration);
+    } catch (problem) {
+      error = String(problem.message || problem);
+    }
+    return { events: world.events, tracks: world.tracks, error };
+  }
+
+  global.runPeriod = runPeriod;
   global.runScript = runScript;
 })(typeof self === "undefined" ? globalThis : self);

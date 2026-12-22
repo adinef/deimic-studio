@@ -1,0 +1,451 @@
+// The "Symulacja" tab: scripts run over a chosen period and the house shows what they do.
+import * as api from "./api.js";
+import { allSpecs } from "./blocks.js";
+import { walk } from "./devices.js";
+import { byRoom, deviceName, deviceSelect } from "./picker.js";
+import { prefs, savePrefs } from "./prefs.js";
+import { WEATHER, weatherCall } from "./simulator.js";
+import { el, selectBox } from "./ui.js";
+
+const TRIGGERS = [["every", "co ile minut"], ["daily", "codziennie o"], ["start", "raz, na początku"],
+  ["on", "gdy włączy się"], ["off", "gdy wyłączy się"]];
+const SPEEDS = [[1, "czas rzeczywisty"], [10, "10 s na sekundę"], [60, "1 min na sekundę"],
+  [600, "10 min na sekundę"], [3600, "1 h na sekundę"]];
+const TOUCHABLE = ["output", "dimmer", "rgb", "input", "roller", "heating", "watering", "climate"];
+const LONGEST = 7 * 24 * 3600 * 1000;
+const LOG_LINES = 400;
+
+const pad = (n) => String(n).padStart(2, "0");
+const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const utc = (text) => Date.parse(`${text}:00Z`); // wall clock of the house, free of summer time jumps
+
+const settings = {
+  from: `${localDay()}T06:00`, to: `${localDay()}T23:00`, sunrise: "06:30", sunset: "18:30",
+  weather: Object.fromEntries(WEATHER.map(([key, , value]) => [key, [value, value]])),
+  rooms: {}, readings: {}, speed: 10, skip: true, all: false,
+};
+let app = null;
+let touches = []; // changes made by hand: { at, device, value }
+let result = null;
+let position = 0;
+let playing = false;
+let worker = null;
+let timer = null;
+let round = 0;
+let nodes = {};
+let tiles = []; // [{ device, paint }]
+
+// ---- how a script is started
+
+function guess(script) {
+  const note = script.runNote || "";
+  const every = note.match(/co (\d+) ?min/i);
+  const daily = note.match(/\bo (\d{1,2}):(\d\d)/);
+  if (every) return { kind: "every", minutes: Number(every[1]) };
+  if (/co godzin/i.test(note)) return { kind: "every", minutes: 60 };
+  if (daily) return { kind: "daily", time: `${pad(daily[1])}:${daily[2]}` };
+  return { kind: "start" };
+}
+
+function planOf(script) {
+  prefs.simulation ??= {};
+  return (prefs.simulation[script.id] ??= { use: script.tiles.length > 0, minutes: 15, time: "20:00", device: "", ...guess(script) });
+}
+
+// ---- what a device shows at a moment
+
+function segment(id, at) {
+  const track = result?.tracks[id];
+  if (!track || !track.length || track[0].at > at) return null;
+  let low = 0;
+  let high = track.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (track[middle].at <= at) low = middle; else high = middle - 1;
+  }
+  return low;
+}
+
+function look(device, at) {
+  const track = result?.tracks[device.id];
+  const index = segment(device.id, at);
+  if (index === null) return { value: device.type === "roller" ? 100 : 0, moving: 0, color: null, wave: false };
+  const now = track[index];
+  const share = now.until > now.at ? Math.min(1, (at - now.at) / (now.until - now.at)) : 1;
+  let color = null;
+  for (let i = index; i >= 0 && !color; i -= 1) color = track[i].color || null;
+  if (now.color && share < 1) {
+    let before = null;
+    for (let i = index - 1; i >= 0 && !before; i -= 1) before = track[i].color || null;
+    if (!before || !now.from) before = [0, 0, 0];
+    color = now.color.map((channel, i) => before[i] + (channel - before[i]) * share);
+  }
+  return {
+    value: now.from + (now.to - now.from) * share,
+    moving: share < 1 ? Math.sign(now.to - now.from) : 0,
+    color, wave: Boolean(now.wave),
+  };
+}
+
+const moving = (at) => Object.keys(result.tracks).some((id) => {
+  const index = segment(id, at);
+  return index !== null && result.tracks[id][index].until > at;
+});
+
+// ---- pictures
+
+const PICTURES = {
+  output: () => lamp((state) => (state.value ? [100, 84, 45] : null), (state) => (state.value ? "włączone" : "wyłączone")),
+  dimmer: () => lamp((state) => (state.value > 0 ? [100, 84, 45] : null), (state) => `${Math.round(state.value)} %`),
+  rgb: () => lamp((state) => (state.value > 0 || state.wave ? state.color || [100, 100, 100] : null),
+    (state) => (state.wave ? "fala kolorów" : state.value > 0 ? hex(state.color || [100, 100, 100]) : "wyłączone")),
+  roller() {
+    const blind = el("div", { class: "blind" });
+    const arrow = el("div", { class: "arrow" });
+    return {
+      node: el("div", { class: "picture window" }, blind, arrow),
+      paint(state) {
+        blind.style.height = `${100 - state.value}%`;
+        arrow.textContent = { 1: "▲", 0: "", [-1]: "▼" }[state.moving];
+        const open = Math.round(state.value);
+        if (state.moving) return `jedzie w ${state.moving > 0 ? "górę" : "dół"}, ${open} %`;
+        return open === 100 ? "otwarta" : open === 0 ? "zamknięta" : `otwarta w ${open} %`;
+      },
+    };
+  },
+  watering: () => symbol("water", "💧", (state) => (state.value ? "podlewa" : "wyłączone")),
+  climate: () => symbol("spin", "❄", (state) => (state.value ? "włączona" : "wyłączona")),
+  recuperator: () => symbol("spin", "✣", (state) => `bieg ${Math.round(state.value)}`),
+  heating: () => symbol("heat", "♨", (state) => (state.value ? "grzeje" : "nie grzeje")),
+  input: () => symbol("press", "◉", (state) => ["brak sygnału", "wciśnięty", "długo wciśnięty"][state.value] || ""),
+};
+
+const hex = (color) => `#${color.map((c) => pad(Math.round(c * 2.55).toString(16))).join("")}`;
+
+function lamp(colorOf, text) {
+  const bulb = el("div", { class: "bulb" });
+  return {
+    node: el("div", { class: "picture lamp" }, bulb),
+    paint(state, device) {
+      const color = colorOf(state);
+      const power = device.type === "output" ? 1 : Math.min(1, (state.color && device.type === "rgb" ? Math.max(...state.color) : state.value) / 100);
+      bulb.classList.toggle("wave", state.wave);
+      // A coloured strip shows its real colour, a white lamp dims through transparency.
+      const css = color ? color.map((c) => Math.round(c * 2.55)).join(",") : "";
+      bulb.style.background = color ? `rgba(${css},${device.type === "rgb" ? 1 : 0.25 + 0.75 * power})` : "";
+      bulb.style.boxShadow = color ? `0 0 ${Math.round(6 + 24 * power)}px ${Math.round(8 * power)}px rgba(${css},.75)` : "";
+      return text(state);
+    },
+  };
+}
+
+function symbol(kind, sign, text) {
+  const icon = el("span", {}, sign);
+  return {
+    node: el("div", { class: `picture sign ${kind}` }, icon),
+    paint(state) {
+      icon.classList.toggle("live", state.value > 0);
+      return text(state);
+    },
+  };
+}
+
+// ---- the house
+
+function usedDevices(scripts) {
+  const used = new Set(Object.keys(result?.tracks || {}));
+  for (const script of scripts) {
+    used.add(planOf(script).device);
+    walk(script.tiles, (tile) => {
+      const spec = allSpecs(app).find((t) => t.kind === tile.kind);
+      for (const field of spec?.fields || []) {
+        if (field.type === "device") used.add(tile.params[field.name]);
+        if (field.type === "devices") for (const id of tile.params[field.name]) used.add(id);
+      }
+    });
+  }
+  return app.home.devices.filter((d) => PICTURES[d.type] && (settings.all || used.has(d.id)));
+}
+
+const chosen = () => app.home.scripts.filter((script) => planOf(script).use && script.tiles.length);
+
+function touch(device) {
+  const { value } = look(device, position);
+  const next = { roller: value > 50 ? 0 : 100, dimmer: value > 0 ? 0 : 100, rgb: value > 0 ? 0 : 100 }[device.type]
+    ?? (value > 0 ? 0 : 1);
+  const at = Math.round(position);
+  touches = [...touches.filter((t) => t.device !== device.id || t.at !== at), { at, device: device.id, value: next }]
+    .sort((a, b) => a.at - b.at);
+  simulate();
+}
+
+function drawHouse() {
+  const devices = usedDevices(chosen());
+  tiles = [];
+  nodes.house.replaceChildren(...(devices.length ? byRoom(app.home, devices).map((room) => el("section", { class: "room" },
+    el("h3", {}, room.label), el("div", { class: "room-devices" }, room.devices.map((device) => {
+      const picture = PICTURES[device.type]();
+      const text = el("small", {});
+      tiles.push({ device, paint: () => { text.textContent = picture.paint(look(device, position), device); } });
+      const can = TOUCHABLE.includes(device.type);
+      return el("button", {
+        class: "thing", disabled: !can, "data-device": device.id,
+        title: can ? "Kliknij, aby przełączyć od tej chwili" : null, onclick: () => touch(device),
+      }, picture.node, el("span", {}, deviceName(device)), text);
+    }))))
+    : [el("p", { class: "empty" }, "Zaznacz po lewej skrypt, który steruje jakimś urządzeniem.")]));
+  paint();
+}
+
+const span = () => utc(settings.to) - utc(settings.from);
+const clock = (at) => {
+  const text = new Date(utc(settings.from) + at).toISOString();
+  return `${span() > 86400000 ? `${text.slice(8, 10)}.${text.slice(5, 7)} ` : ""}${text.slice(11, 19)}`;
+};
+
+function paint() {
+  for (const tile of tiles) tile.paint();
+  nodes.clock.textContent = Number.isFinite(span()) ? clock(position) : "";
+  nodes.slider.value = String(position);
+  const hour = Number(new Date(utc(settings.from) + position).toISOString().slice(11, 13))
+    + new Date(utc(settings.from) + position).getUTCMinutes() / 60;
+  const hours = (text) => { const [h, m] = text.split(":").map(Number); return h + m / 60; };
+  nodes.house.classList.toggle("night", hour < hours(settings.sunrise) || hour >= hours(settings.sunset));
+  let current = null;
+  for (const line of nodes.log.children) {
+    const future = Number(line.dataset.at) > position;
+    line.classList.toggle("future", future);
+    if (!future) current = line;
+  }
+  if (playing && current) current.scrollIntoView({ block: "nearest" });
+}
+
+// ---- playing
+
+function nextMoment(at) {
+  let next = Infinity;
+  for (const event of result.events) if (event.at > at) { next = event.at; break; }
+  for (const track of Object.values(result.tracks)) for (const s of track) if (s.at > at) { next = Math.min(next, s.at); break; }
+  return next;
+}
+
+function play(on) {
+  playing = on && Boolean(result);
+  nodes.play.textContent = playing ? "❚❚ Pauza" : "▶ Odtwórz";
+  if (!playing) return;
+  if (position >= span()) position = 0;
+  let last = performance.now();
+  const mine = nodes;
+  const step = (time) => {
+    if (!playing || mine !== nodes || !nodes.house.isConnected) return;
+    const passed = Math.min(200, time - last) * settings.speed;
+    last = time;
+    let target = position + passed;
+    if (settings.skip && !moving(position)) {
+      // Stop for a moment before something happens, so that the change can be seen.
+      const next = nextMoment(position);
+      target = next === Infinity ? span() : Math.max(target, next - 500 * settings.speed);
+      target = Math.min(target, Math.max(next, position));
+    }
+    position = Math.min(span(), target);
+    paint();
+    if (position >= span()) play(false);
+    else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function seek(at) {
+  play(false);
+  position = Math.max(0, Math.min(span(), at));
+  paint();
+}
+
+// ---- calculating
+
+function note(text) {
+  nodes.message.textContent = text;
+  nodes.message.hidden = !text;
+}
+
+function simulate() {
+  clearTimeout(timer);
+  timer = setTimeout(calculate, 250);
+}
+
+async function calculate() {
+  const mine = (round += 1);
+  const duration = span();
+  if (!(duration > 0)) return note("Koniec przedziału musi być po początku.");
+  if (duration > LONGEST) return note("Przedział może mieć najwyżej 7 dni.");
+  if (!settings.sunrise || !settings.sunset) return note("Uzupełnij wschód i zachód słońca.");
+  const scripts = [];
+  const skipped = [];
+  try {
+    await Promise.all(chosen().map(async (script) => {
+      const { variants, problems } = await api.generate(script, app.home);
+      if (problems.some((p) => p.level === "error")) skipped.push(script.name);
+      else scripts.push({ id: script.id, name: script.name, code: variants.plain.code, trigger: planOf(script) });
+    }));
+  } catch (error) {
+    return mine === round ? note(`Nie udało się przygotować skryptów: ${error.message}`) : undefined;
+  }
+  if (mine !== round) return undefined;
+  const place = new Map(app.home.scripts.map((script, index) => [script.id, index]));
+  scripts.sort((a, b) => place.get(a.id) - place.get(b.id));
+  drawConditions(scripts);
+
+  worker?.terminate();
+  const own = new Worker("sim-worker.js");
+  worker = own;
+  const limit = setTimeout(() => { own.terminate(); note("Przerwano po 5 s. Skróć przedział albo sprawdź pętle."); }, 5000);
+  own.onerror = (event) => { clearTimeout(limit); note(`Błąd symulatora: ${event.message}`); };
+  own.onmessage = ({ data }) => {
+    clearTimeout(limit);
+    own.terminate();
+    if (mine !== round || !nodes.house.isConnected) return;
+    result = data;
+    position = Math.min(position, duration);
+    nodes.slider.max = String(duration);
+    note([skipped.length ? `Pominięte, bo mają błędy w kafelkach: ${skipped.join(", ")}.` : "",
+      data.error ? `${data.error}. Dalsza część nie jest policzona.` : ""].filter(Boolean).join(" "));
+    drawTouches();
+    drawLog(duration);
+    drawHouse();
+  };
+  const [date, time] = settings.from.split("T");
+  own.postMessage({ period: {
+    scripts, touches: touches.filter((t) => t.at <= duration), date, time, duration,
+    sunrise: settings.sunrise, sunset: settings.sunset, weather: settings.weather, rooms: settings.rooms,
+    states: { ...Object.fromEntries(app.home.devices.filter((d) => d.type === "roller").map((d) => [d.id, 4])), ...settings.readings },
+    devices: app.home.devices, places: app.home.places,
+  } });
+  return undefined;
+}
+
+function drawLog(duration) {
+  const { events } = result;
+  nodes.log.replaceChildren(...events.slice(0, LOG_LINES).map((event) => el("li", {
+    class: event.bad ? "bad" : "", "data-at": String(event.at), title: "Pokaż tę chwilę", onclick: () => seek(event.at),
+  }, el("time", {}, clock(event.at)),
+  event.color ? el("i", { class: "swatch", style: `background:${hex(event.color)}` }) : null,
+  event.text, event.source ? el("small", {}, ` ${event.source}`) : null)));
+  nodes.count.textContent = events.length > LOG_LINES ? `Zdarzenia: ${events.length}, pokazane pierwsze ${LOG_LINES}`
+    : events.length ? `Zdarzenia: ${events.length}` : "Nic się nie wydarzyło w tym przedziale.";
+  const marks = [...new Set(events.map((e) => Math.round((e.at / duration) * 400) / 4))];
+  nodes.marks.replaceChildren(...marks.map((left) => el("i", { style: `left:${left}%` })));
+}
+
+function drawTouches() {
+  nodes.touches.replaceChildren(...touches.map((entry) => {
+    const device = app.home.devices.find((d) => d.id === entry.device);
+    return el("button", {
+      class: "chip", title: "Usuń tę zmianę",
+      onclick: () => { touches = touches.filter((t) => t !== entry); simulate(); },
+    }, `${clock(entry.at)} ${device ? deviceName(device) : "?"} → ${entry.value} ✕`);
+  }));
+}
+
+// ---- settings on the left
+
+const input = (type, value, set, extra = {}) => el("input", { type, value: String(value ?? ""), ...extra,
+  oninput: (e) => { set(e.target.value); simulate(); } });
+const labelled = (label, ...controls) => el("label", { class: "sim-line" }, el("span", {}, label), ...controls);
+
+function scriptRow(script) {
+  const plan = planOf(script);
+  const row = el("div", { class: "sim-script" });
+  const update = () => { savePrefs(); draw(); simulate(); };
+  function draw() {
+    const param = {
+      every: () => input("number", plan.minutes, (v) => { plan.minutes = Math.max(1, Number(v) || 1); savePrefs(); }, { min: "1" }),
+      daily: () => input("time", plan.time, (v) => { plan.time = v; savePrefs(); }),
+      start: () => null,
+    }[plan.kind] || (() => deviceSelect(app, app.home.devices.filter((d) => TOUCHABLE.includes(d.type) && d.type !== "roller"),
+      plan.device, "wybierz urządzenie", (id) => { plan.device = id; update(); }, {}));
+    row.replaceChildren(...[
+      el("label", { class: "check" }, el("input", { type: "checkbox", checked: plan.use && script.tiles.length > 0,
+        disabled: !script.tiles.length, onchange: (e) => { plan.use = e.target.checked; update(); } }),
+      script.name || "bez nazwy", script.tiles.length ? null : el("small", {}, " (pusty)")),
+      plan.use && script.tiles.length ? el("div", { class: "sim-trigger" },
+        selectBox(TRIGGERS, plan.kind, (kind) => { plan.kind = kind; update(); }), param()) : null,
+    ].filter(Boolean));
+  }
+  draw();
+  return row;
+}
+
+// From and to, only for what the scripts read. The value changes evenly over the period.
+function drawConditions(scripts) {
+  if (nodes.conditions.contains(document.activeElement)) return;
+  const code = scripts.map((script) => script.code).join("\n");
+  const range = (label, target, key, start) => {
+    target[key] ??= [start, start];
+    const end = (index) => input("number", target[key][index], (v) => { target[key][index] = v === "" ? "" : Number(v); }, { step: "any" });
+    return labelled(label, end(0), "→", end(1));
+  };
+  const rows = WEATHER.filter(([key]) => code.includes(weatherCall(key)))
+    .map(([key, label, start]) => range(label, settings.weather, key, start));
+  const read = new Set();
+  const rooms = new Set();
+  for (const script of chosen()) {
+    walk(script.tiles, (tile) => {
+      if (["temperature", "counter", "modbus"].includes(tile.kind)) read.add(tile.params.device);
+      if (tile.kind === "room_temperature") rooms.add(tile.params.place);
+    });
+  }
+  for (const device of app.home.devices.filter((d) => read.has(d.id))) {
+    rows.push(range(device.type === "heating" ? `${deviceName(device)}, °C` : deviceName(device), settings.readings, device.id,
+      device.type === "heating" ? 21 : 0));
+  }
+  for (const room of app.home.places.filter((p) => rooms.has(p.id))) {
+    rows.push(range(`${room.label}, °C`, settings.rooms, `${room.levelId},${room.roomId}`, 21));
+  }
+  nodes.conditions.replaceChildren(...(rows.length ? [el("h3", {}, "Odczyty, od → do"), ...rows] : []));
+}
+
+export function renderSimulation(root, application) {
+  app = application;
+  playing = false;
+  result = null;
+  round += 1;
+  const known = new Set(app.home.devices.map((d) => d.id));
+  touches = touches.filter((t) => known.has(t.device));
+  nodes = {
+    house: el("div", { class: "house" }), log: el("ol", { class: "timeline" }), clock: el("output", { class: "sim-clock" }),
+    message: el("p", { class: "problem", hidden: true }), conditions: el("div", {}), touches: el("div", { class: "chips" }),
+    marks: el("div", { class: "marks" }), count: el("small", {}),
+    play: el("button", { class: "button primary", onclick: () => play(!playing) }, "▶ Odtwórz"),
+    slider: el("input", { type: "range", min: "0", max: String(Math.max(1, span() || 1)), step: "100", value: "0",
+      "aria-label": "Chwila", oninput: (e) => seek(Number(e.target.value)) }),
+  };
+  const period = (key) => input("datetime-local", settings[key], (v) => { settings[key] = v; });
+  root.replaceChildren(
+    el("aside", { class: "sim-settings" },
+      el("h3", {}, "Przedział"),
+      labelled("od", period("from")), labelled("do", period("to")),
+      labelled("wschód", input("time", settings.sunrise, (v) => { settings.sunrise = v; })),
+      labelled("zachód", input("time", settings.sunset, (v) => { settings.sunset = v; })),
+      el("h3", {}, "Skrypty i kiedy się uruchamiają"),
+      app.home.scripts.length ? app.home.scripts.map(scriptRow) : el("p", { class: "empty" }, "Nie ma jeszcze skryptów."),
+      nodes.conditions,
+      el("label", { class: "check" }, el("input", { type: "checkbox", checked: settings.all,
+        onchange: (e) => { settings.all = e.target.checked; drawHouse(); } }), "pokaż wszystkie urządzenia"),
+      el("p", { class: "hint" }, "Kliknij urządzenie w domu, aby je przełączyć od wybranej chwili, np. wcisnąć przycisk. "
+        + "Polecenia dla grup ruszają tu wszystkie światła albo rolety w podanych pokojach, bo studio nie zna grup urządzeń.")),
+    el("div", { class: "sim-stage" },
+      el("div", { class: "sim-player" }, nodes.play,
+        el("button", { class: "button", title: "Następne zdarzenie", onclick: () => {
+          if (!result) return;
+          const next = nextMoment(position);
+          if (next !== Infinity) seek(next);
+        } }, "⏭"),
+        nodes.clock, el("div", { class: "sim-slider" }, nodes.slider, nodes.marks),
+        selectBox(SPEEDS, settings.speed, (speed) => { settings.speed = speed; }),
+        el("label", { class: "check" }, el("input", { type: "checkbox", checked: settings.skip,
+          onchange: (e) => { settings.skip = e.target.checked; } }), "pomijaj bezczynność")),
+      nodes.message, nodes.touches, nodes.house),
+    el("aside", { class: "sim-log" }, el("div", { class: "sim-log-head" }, el("h3", {}, "Co się dzieje"), nodes.count), nodes.log));
+  drawHouse();
+  calculate();
+}

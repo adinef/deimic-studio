@@ -107,6 +107,7 @@ try {
     for (let i = 0; i < 100; i++) {
       const found = test();
       if (found) return found;
+      await fetch("api/catalog"); // the virtual clock waits for it, which gives workers real time
       await new Promise((r) => setTimeout(r, 50));
     }
     throw new Error(`timeout: ${test}`);
@@ -137,6 +138,13 @@ try {
   one(".code button", "Ukryj").click();
   one(".simulator button", "Ukryj").click();
   out.hidden = [one(".code").getBoundingClientRect().width, one(".simulator").getBoundingClientRect().height];
+  const icons = all(".copy-icon");
+  const copied = [];
+  Object.defineProperty(frame.contentWindow.navigator, "clipboard",
+    { value: { writeText: async (text) => { copied.push(text); } } });
+  for (const icon of icons) icon.click();
+  await until(() => icons.every((icon) => icon.title === "Skopiowano"));
+  out.copied = copied.map((text) => [text.includes("//"), text.includes("set_roller_down(41"), text.includes("\\n")]);
   one("button", "Pokaż JavaScript").click();
   const wide = one(".palette").getBoundingClientRect().width;
   one(".resizer").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
@@ -163,6 +171,35 @@ try {
   await until(() => saved().devices[99].placeId === "p3");
   out.moved = saved().devices.filter((d) => d.placeId === "p3").length;
   out.freed = saved().devices[1].placeId;
+  one(".tab", "Skrypty").click();
+
+  // the simulation over a period
+  const day = saved();
+  day.revision += 1;
+  day.devices[0] = { ...day.devices[0], type: "rgb" };
+  day.scripts = [{ id: "z", name: "Kolor", runNote: "Timer o 20:00", tiles: [
+    { id: "a", kind: "rgb_set", params: { device: "d0", color: "#ff0000", fade: 20 } },
+    { id: "b", kind: "roller_down", params: { device: "d1" } }] }];
+  localStorage.setItem("deimic-studio", JSON.stringify(day));
+  frame.src = "app-under-test?again#simulation";
+  await until(() => all(".sim-log li").length === 2);
+  const show = (at) => {
+    const slider = one(".sim-slider input");
+    slider.value = String(at);
+    slider.dispatchEvent(new Event("input"));
+    return [one("[data-device=d0] .bulb").style.background, one("[data-device=d1] .blind").style.height,
+      one(".house").classList.contains("night")];
+  };
+  const evening = 14 * 3600000; // from 6:00 to 20:00
+  out.stages = [show(0), show(evening + 10000), show(evening + 60000)];
+  out.clock = one(".sim-clock").textContent;
+  show(3600000);
+  one("[data-device=d0]").click();
+  await until(() => all(".sim-stage .chip").length === 1);
+  const morning = show(3600000);
+  out.touched = morning[0] !== "" && !morning[2];
+  one(".sim-player button", "Odtwórz").click();
+  out.playing = await until(() => Number(one(".sim-slider input").value) > 3600000);
   out.banner = one("#banner").textContent;
 } catch (e) { out.crash = String(e.stack); }
 document.getElementById("out").textContent = JSON.stringify(out);
@@ -250,6 +287,7 @@ class BrowserStoreTests(HostedTestCase):
         self.assertEqual(out["groups"], ["Polecenia", "Rolety"])
         self.assertEqual(out["folded"], [True, 0, ["Logika", "Warunki", "Polecenia"]])
         self.assertEqual(out["hidden"], [0, 0])
+        self.assertEqual(out["copied"], [[True, True, True], [False, True, True], [False, True, False]])
         self.assertEqual(out["resized"], 20)
         self.assertEqual((out["prefs"]["groups"], out["prefs"]["codeHidden"], out["prefs"]["simHidden"]),
                          ([], False, True))
@@ -257,6 +295,8 @@ class BrowserStoreTests(HostedTestCase):
         self.assertGreater(out["words"], 0)
         self.assertLess(out["words"], 100)
         self.assertEqual((out["moved"], out["freed"], out["banner"]), (12, "", ""))
+        self.assertEqual(out["stages"], [["", "0%", True], ["rgb(127, 0, 0)", "50%", True], ["rgb(255, 0, 0)", "100%", True]])
+        self.assertEqual((out["clock"], out["touched"], out["playing"]), ("20:01:00", True, True))
 
     def test_browser_keeps_the_data(self):
         out = self.run_page(BROWSER_TEST.replace("HOME;", json.dumps(sample_home()) + ";", 1))

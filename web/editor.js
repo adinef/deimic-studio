@@ -630,7 +630,9 @@ export function renderEditor(root, application) {
     max: () => window.innerWidth * 0.6, title: "Szerokość podglądu kodu" });
   nodes.simBar = resizer({ target: simulator.node, name: "simulator", axis: "y", direction: -1, min: 110,
     max: () => window.innerHeight * 0.6, title: "Wysokość symulatora" });
-  nodes.codeTab = el("button", { class: "side-tab", onclick: () => togglePanel("codeHidden") }, "◂ Pokaż JavaScript");
+  nodes.codeTab = el("div", { class: "side-tab" }, codePanel.strip,
+    el("button", { class: "side-open", title: "Pokaż podgląd JavaScript", onclick: () => togglePanel("codeHidden") },
+      "◂ Pokaż JavaScript"));
   nodes.simTab = el("button", { class: "bottom-tab", onclick: () => togglePanel("simHidden") }, "▴ Pokaż symulator");
   nodes.workbench.append(palette, paletteBar, nodes.rail, nodes.codeBar, nodes.code, nodes.codeTab);
   root.replaceChildren(scriptBar(), nodes.workbench, nodes.simBar, simulator.node, nodes.simTab);

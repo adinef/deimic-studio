@@ -3,11 +3,13 @@ import * as api from "./api.js";
 import { el, selectBox } from "./ui.js";
 
 const VARIANTS = [["full", "z etykietami"], ["plain", "bez etykiet"], ["min", "zminifikowany"]];
+const SHORT = { full: "opis", plain: "bez", min: "min" }; // captions under the icons of the narrow strip
 const COMMENT_MODES = [["full", "pełne opisy nad poleceniami"], ["names", "tylko nazwy urządzeń"]];
 const TOAST_DELAY = 800;
 
 export function createCodePanel(getApp, lightTile, regenerate, hide) {
   const node = el("aside", { class: "code" });
+  const strip = el("div", { class: "copy-strip" }); // copying while the panel is hidden
   const toast = document.getElementById("limit-toast");
   let view = "full";
   let script = null;
@@ -99,8 +101,46 @@ export function createCodePanel(getApp, lightTile, regenerate, hide) {
       }));
   }
 
+  // Why a variant cannot be copied, or "" when it can.
+  function obstacle(key) {
+    if (!script.tiles.length) return "Skrypt jest pusty";
+    if (result.problems.some((p) => p.level === "error")) return "Najpierw popraw błędy w kafelkach";
+    if (result.variants[key].length > result.limit) return `Za długi dla Deimica: ${result.variants[key].length} / ${result.limit}`;
+    return "";
+  }
+
+  async function copyTo(key, show) {
+    try {
+      await navigator.clipboard.writeText(result.variants[key].code);
+      show(true);
+    } catch {
+      show(false);
+    }
+  }
+
+  function drawStrip() {
+    strip.replaceChildren(...VARIANTS.map(([key, name]) => {
+      const why = obstacle(key);
+      const title = `Kopiuj ${name} (${result.variants[key].length} znaków)`;
+      const icon = el("span", { class: "icon" }, "⧉");
+      const button = el("button", {
+        class: "copy-icon", disabled: Boolean(why), title: why ? `${title}. ${why}.` : title, "aria-label": title,
+        onclick: () => copyTo(key, (done) => {
+          icon.textContent = done ? "✓" : "✕";
+          button.title = done ? "Skopiowano" : "Przeglądarka nie pozwoliła skopiować";
+          setTimeout(() => { icon.textContent = "⧉"; button.title = title; }, 2000);
+        }),
+      }, icon, el("small", {}, SHORT[key]));
+      return button;
+    }));
+  }
+
   function draw() {
-    if (!result || !script) return node.replaceChildren();
+    if (!result || !script) {
+      strip.replaceChildren();
+      return node.replaceChildren();
+    }
+    drawStrip();
     const errors = result.problems.filter((p) => p.level === "error");
     const general = result.problems.filter((p) => !p.tileId);
     const current = result.variants[view];
@@ -110,15 +150,12 @@ export function createCodePanel(getApp, lightTile, regenerate, hide) {
     const left = limit - current.length;
 
     const table = VARIANTS.flatMap(([key, name]) => {
-      const { code, length } = result.variants[key];
+      const { length } = result.variants[key];
       const copy = el("button", {
         class: "button",
-        disabled: blocked || length > limit,
-        title: length > limit ? "Za długi dla Deimica" : null,
-        onclick: async () => {
-          await navigator.clipboard.writeText(code);
-          copy.textContent = "Skopiowano";
-        },
+        disabled: Boolean(obstacle(key)),
+        title: obstacle(key) || null,
+        onclick: () => copyTo(key, (done) => { copy.textContent = done ? "Skopiowano" : "Nie udało się"; }),
       }, "Kopiuj");
       return [
         el("button", { class: key === view ? "pick on" : "pick", onclick: () => { view = key; draw(); } }, name),
@@ -157,12 +194,14 @@ export function createCodePanel(getApp, lightTile, regenerate, hide) {
 
   return {
     node,
+    strip,
     clear() {
       script = null;
       result = null;
       savedNote = null;
       clearTimeout(toastTimer);
       toast.hidden = true;
+      strip.replaceChildren();
       node.replaceChildren();
     },
     update(current, generated) {

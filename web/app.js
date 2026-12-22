@@ -2,12 +2,16 @@
 import * as api from "./api.js";
 import { renderDevices } from "./devices.js";
 import { renderEditor } from "./editor.js";
+import { renderSimulation } from "./simulation.js";
 import { confirmDialog, dialog, el } from "./ui.js";
+
+const VIEWS = { scripts: renderEditor, devices: renderDevices, simulation: renderSimulation };
+const viewInAddress = location.hash.slice(1);
 
 export const app = {
   home: null,
   catalog: null,
-  view: location.hash === "#devices" ? "devices" : "scripts",
+  view: viewInAddress in VIEWS ? viewInAddress : "scripts",
   render,
   changed,
 };
@@ -123,7 +127,7 @@ function render() {
   if (app.view !== "scripts") document.getElementById("limit-toast").hidden = true;
   const view = document.getElementById("view");
   view.className = app.view;
-  (app.view === "devices" ? renderDevices : renderEditor)(view, app);
+  VIEWS[app.view](view, app);
 }
 
 for (const tab of document.querySelectorAll(".tab")) {

@@ -3,9 +3,13 @@ import { allSpecs } from "./blocks.js";
 import { walk } from "./devices.js";
 import { el, selectBox } from "./ui.js";
 
-const WEATHER = [["temp", "temp. °C", 25], ["raining", "deszcz 0/1", 0], ["wind", "wiatr m/s", 2],
+export const WEATHER = [["temp", "temp. °C", 25], ["raining", "deszcz 0/1", 0], ["wind", "wiatr m/s", 2],
   ["cloud", "chmury %", 30], ["humidity", "wilgotność %", 50], ["temp_min", "min °C", 15],
   ["temp_max", "maks °C", 27], ["wind_dir", "kierunek °", 180], ["pressure", "ciśnienie", 1013]];
+
+// The call that means the script reads this value.
+export const weatherCall = (key) => ({ raining: "get_weather_raining", wind: "get_weather_wind_speed", temp: "get_weather_temp()" }[key]
+  || `get_weather_${key}`);
 
 const STATES = {
   output: [[0, "wyłączone"], [1, "włączone"]],
@@ -22,7 +26,7 @@ export function createSimulator(getApp, hide) {
   const settings = {
     date: today(), time: "10:00", sunrise: "06:30", sunset: "18:30",
     weather: Object.fromEntries(WEATHER.map(([key, , value]) => [key, value])),
-    states: {}, rooms: {},
+    states: {}, rooms: {}, heats: {},
   };
   let memory = { globals: {}, files: {} };
   let script = null;
@@ -43,6 +47,8 @@ export function createSimulator(getApp, hide) {
         class: "button quiet",
         onclick: () => { memory = { globals: {}, files: {} }; note("Wszystkie zmienne wyzerowane"); },
       }, "Wyczyść pamięć"),
+      el("button", { class: "button quiet", title: "Przedział czasu i animacja domu",
+        onclick: () => document.querySelector('.tab[data-view="simulation"]').click() }, "Zobacz w domu ▸"),
       el("button", { class: "button quiet sim-hide", title: "Schowaj symulator", onclick: hide }, "Ukryj ▾")),
     inputs, timeline);
 
@@ -61,6 +67,8 @@ export function createSimulator(getApp, hide) {
     const app = getApp();
     const read = new Set();
     const rooms = new Set();
+    const heats = new Set();
+    const thermometers = new Set();
     walk(script.tiles, (tile) => {
       const spec = allSpecs(app).find((t) => t.kind === tile.kind);
       if (spec?.category !== "condition") {
@@ -72,8 +80,11 @@ export function createSimulator(getApp, hide) {
       }
       for (const item of spec.fields) {
         if (item.type === "device") read.add(tile.params[item.name]);
+        if (tile.kind === "heat_state") heats.add(tile.params.device);
+        if (tile.kind === "many_state") for (const id of tile.params.devices) heats.add(id);
         if (item.type === "devices") for (const id of tile.params[item.name]) read.add(id);
       }
+      if (tile.kind === "temperature") thermometers.add(tile.params.device);
       if (tile.kind === "room_temperature") rooms.add(tile.params.place);
     });
     const code = result?.code || "";
@@ -85,11 +96,15 @@ export function createSimulator(getApp, hide) {
       field("zachód", bind(settings, "sunset", "time")),
     ];
     for (const [key, label] of WEATHER) {
-      const call = { raining: "get_weather_raining", wind: "get_weather_wind_speed", temp: "get_weather_temp()" }[key]
-        || `get_weather_${key}`;
-      if (code.includes(call)) rows.push(field(label, bind(settings.weather, key, "number", "brak danych")));
+      if (code.includes(weatherCall(key))) rows.push(field(label, bind(settings.weather, key, "number", "brak danych")));
     }
     for (const device of app.home.devices.filter((d) => read.has(d.id))) {
+      if (device.type === "heating" && heats.has(device.id)) {
+        settings.heats[device.id] ??= 0;
+        rows.push(field(`${device.label}, grzanie`,
+          selectBox(STATES.output, settings.heats[device.id], (v) => { settings.heats[device.id] = v; })));
+        if (!thermometers.has(device.id)) continue;
+      }
       const list = STATES[device.type];
       if (list) {
         settings.states[device.id] ??= list[0][0];
@@ -130,7 +145,8 @@ export function createSimulator(getApp, hide) {
     worker.onmessage = ({ data }) => {
       stop();
       memory = { globals: data.globals, files: data.files };
-      const lines = data.events.map((e) => el("li", {}, el("time", {}, e.time), e.text));
+      const lines = data.events.map((e) => el("li", {}, el("time", {}, e.time),
+        e.color ? el("i", { class: "swatch", style: `background:rgb(${e.color.map((c) => c * 2.55).join(",")})` }) : null, e.text));
       if (data.error) lines.push(el("li", { class: "bad" }, `Błąd w skrypcie: ${data.error}`));
       else if (!lines.length) lines.push(el("li", { class: "quiet" }, "Nic się nie wydarzyło przy tych ustawieniach."));
       timeline.replaceChildren(...lines);

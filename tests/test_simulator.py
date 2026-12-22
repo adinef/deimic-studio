@@ -76,6 +76,37 @@ class SimulatorTests(unittest.TestCase):
                 {"id": "t", "kind": "roller_position", "params": {"devices": ["rol"], "value": value, "start": "near"}}]}
             cases[name] = [generate(script, home)["variants"]["min"]["code"], environment(home, states={"rol": state})]
         cases["blink"] = ["var i = 0; while (i < 4) { i = i + 1; set_output_toggle(41, 16); }", environment(sample_home())]
+        def period(tiles, trigger, minutes=60, home=None, **extra):
+            home = home or sample_home()
+            script = {"id": "s", "name": "Skrypt", "tiles": tiles}
+            result = generate(script, home)
+            assert not [p for p in result["problems"] if p["level"] == "error"], result["problems"]
+            return {"period": {**environment(home, places=home["places"], duration=minutes * 60000),
+                               "scripts": [{"id": "s", "name": "Skrypt", "code": result["variants"]["plain"]["code"],
+                                            "trigger": trigger}], **extra}}
+
+        def simple(kind, tile_id="t", then=None, conditions=None, **params):
+            inner = {**({"then": then} if then is not None else {}),
+                     **({"conditions": conditions} if conditions is not None else {})}
+            return {"id": tile_id, "kind": kind, "params": params, **inner}
+
+        lamp_on = simple("output_on", "a", device="out")
+        cases["timer"] = period([simple("output_for", device="out", seconds=60)], {"kind": "every", "minutes": 20})
+        cases["daily"] = period([lamp_on], {"kind": "daily", "time": "10:30"})
+        cases["colour"] = period([simple("rgb_set", device="rgb", color="#ff0000", fade=20)], {"kind": "start"})
+        cases["warming"] = period([simple("if", match="all", conditions=[
+            simple("weather", "c", metric="temp", op=">", value=25)], then=[lamp_on])],
+            {"kind": "every", "minutes": 10}, weather={"temp": [20, 30]})
+        hold = [simple("hold", seconds=5, variable="v1", then=[lamp_on])]
+        cases["held"] = period(hold, {"kind": "on", "device": "dim"}, touches=[{"at": 1000, "device": "dim", "value": 1}])
+        cases["interrupted"] = period(hold, {"kind": "on", "device": "dim"}, touches=[
+            {"at": 1000, "device": "dim", "value": 1}, {"at": 2000, "device": "dim", "value": 0},
+            {"at": 3000, "device": "dim", "value": 1}])
+        cases["roller"] = period([simple("roller_position", devices=["rol"], value=50, start="near")], {"kind": "start"},
+                                 states={"rol": 4})
+        cases["words"] = period([simple("log", message="sleep(5); it's sleep(1)")], {"kind": "start"})
+        cases["endless"] = {"period": {**environment(sample_home(), duration=1000), "scripts": [
+            {"id": "s", "name": "x", "code": "while (1) { sleep(0); }", "trigger": {"kind": "start"}}]}}
         cases["broken"] = ["nope(", environment(sample_home())]
 
         with tempfile.TemporaryDirectory() as folder:
@@ -83,10 +114,10 @@ class SimulatorTests(unittest.TestCase):
             page.write_text(
                 "<!doctype html><meta charset='utf-8'><pre id='out'></pre>"
                 f"<script>{(ROOT / 'web' / 'sim-core.js').read_text(encoding='utf-8')}</script>"
-                "<script>Math.random = () => 0.3;"  # templates may roll dice
+                "<script>let rolls = 0; Math.random = () => 0.3 + (rolls++ % 1000) / 1e6;"  # templates may roll dice
                 f"const cases = {json.dumps(cases)};"
                 "document.getElementById('out').textContent = encodeURIComponent(JSON.stringify("
-                "Object.fromEntries(Object.entries(cases).map(([k, c]) => [k, runScript(c[0], c[1])]))));"
+                "Object.fromEntries(Object.entries(cases).map(([k, c]) => [k, c.period ? runPeriod(c.period) : runScript(c[0], c[1])]))));"
                 "</script>", encoding="utf-8")
             dom = subprocess.run(
                 [EDGE, "--headless=new", "--disable-gpu", f"--user-data-dir={folder}/profile",
@@ -129,6 +160,39 @@ class SimulatorTests(unittest.TestCase):
 
     def test_loops_run(self):
         self.assertEqual(len(self.texts("blink")), 4)
+
+    def happened(self, case):
+        result = self.results[case]
+        self.assertIsNone(result["error"], case)
+        return [(event["at"] // 1000, event["text"]) for event in result["events"]]
+
+    def test_period_repeats_and_switches_off_by_itself(self):
+        on, off = "Lampa w salonie: włączone na 60 s", "Lampa w salonie: wyłączone, minął czas"
+        self.assertEqual(self.happened("timer"), [(0, on), (60, off), (1200, on), (1260, off),
+                                                  (2400, on), (2460, off), (3600, on)])
+        self.assertEqual(self.happened("daily"), [(1800, "Lampa w salonie: włączone")])
+
+    def test_weather_changes_over_the_period(self):
+        self.assertEqual([at for at, _ in self.happened("warming")], [2400, 3000, 3600])
+
+    def test_colour_fades_in(self):
+        self.assertEqual(self.results["colour"]["tracks"]["rgb"],
+                         [{"at": 0, "from": 0, "to": 100, "until": 20000, "color": [100, 0, 0]}])
+
+    def test_newer_run_interrupts_a_waiting_one(self):
+        self.assertEqual(self.happened("held"), [(6, "Lampa w salonie: włączone")])
+        self.assertEqual(self.happened("interrupted"), [(8, "Lampa w salonie: włączone")])
+
+    def test_roller_position_is_drawn(self):
+        last = self.results["roller"]["tracks"]["rol"][-1]
+        self.assertAlmostEqual(last["to"], 50)
+        self.assertEqual(self.happened("roller")[-1][1], "Roleta łazienka: stop, otwarta w ok. 50 %")
+
+    def test_text_that_looks_like_waiting_is_left_alone(self):
+        self.assertEqual(self.happened("words"), [(0, "Konsola: sleep(5); it's sleep(1)")])
+
+    def test_endless_loop_ends(self):
+        self.assertIn("Za dużo kroków", self.results["endless"]["error"])
 
     def test_syntax_error_is_reported(self):
         self.assertTrue(self.results["broken"]["error"])
