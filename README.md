@@ -15,6 +15,9 @@ Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1
 3. **Symulator.** Ustaw godzinę i pogodę, kliknij „Uruchom”. Nic nie trafia do domu.
 4. **Kopiuj** jeden z wariantów (z etykietami, bez, zminifikowany) i wklej do konfiguratora.
    Wariant dłuższy niż 4095 znaków ma zablokowane kopiowanie. Najpierw użyj tam testu skryptu.
+   „Komentarze” nad wariantami ustalają, co jest w wersji z etykietami: **pełne opisy** (nad każdym
+   poleceniem zdanie z kafelka, np. `// Ustaw kolor Lampa na #ff9933 (R 100%, G 60%, B 20%) w 20 s`)
+   albo **tylko nazwy urządzeń**. Pełne opisy wydłużają skrypt, a limit liczy też komentarze.
 5. **Zapisz do plików** tworzy `Nazwa.js`, `Nazwa.bez-etykiet.js` i `Nazwa.min.js` w wybranym
    katalogu, a bez wyboru w `scripts/` obok aplikacji.
 

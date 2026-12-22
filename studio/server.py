@@ -65,10 +65,17 @@ class Handler(BaseHTTPRequestHandler):
         return (self.headers.get("Host") in hosts
                 and (origin is None or origin in {f"http://{host}" for host in hosts}))
 
+    def _refuse(self, status, message):
+        """Reads the unwanted body first: closing with unread data can cut off the answer."""
+        length = self.headers.get("Content-Length", "")
+        if length.isdecimal() and int(length) <= MAX_BODY:
+            self.rfile.read(int(length))
+        self._error(status, message)
+
     def _body(self):
         """Returns the parsed JSON body, or None after replying with an error."""
         if self.headers.get_content_type() != "application/json":
-            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Oczekiwano JSON")
+            self._refuse(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Oczekiwano JSON")
             return None
         try:
             length = int(self.headers.get("Content-Length", ""))
@@ -120,9 +127,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         if not self._trusted():
-            return self._error(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
+            return self._refuse(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
         if self.server.hosted or self.path != "/api/home":
-            return self._error(HTTPStatus.NOT_FOUND, "Nie ma takiego zasobu")
+            return self._refuse(HTTPStatus.NOT_FOUND, "Nie ma takiego zasobu")
         home = self._body()
         if home is None:
             return
@@ -137,9 +144,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self._trusted():
-            return self._error(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
+            return self._refuse(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
         if self.path not in (HOSTED_POSTS if self.server.hosted else LOCAL_POSTS):
-            return self._error(HTTPStatus.NOT_FOUND, "Nie ma takiego zasobu")
+            return self._refuse(HTTPStatus.NOT_FOUND, "Nie ma takiego zasobu")
         body = self._body()
         if body is None:
             return

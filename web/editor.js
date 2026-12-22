@@ -542,7 +542,7 @@ export function renderEditor(root, application) {
 
   nodes.tiles = el("div", { class: "stock-list" });
   nodes.rail = el("div", { class: "rail", onclick: () => { selected = null; markSelected(); } });
-  codePanel ??= createCodePanel(() => app, lightTile);
+  codePanel ??= createCodePanel(() => app, lightTile, scheduleGenerate);
   nodes.code = codePanel.node;
   codePanel.clear();
   const palette = el("aside", { class: "palette" },

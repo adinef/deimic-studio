@@ -274,6 +274,8 @@ pre { flex: 1; min-height: 0; overflow: auto; margin: 0; font: 13px/1.6 var(--mo
 .variants .pick.on { border-color: var(--anthracite); background: #eef0ef; }
 .variants .size { font-variant-numeric: tabular-nums; text-align: right; }
 .variants .size.over { color: var(--fault); font-weight: 700; }
+.comment-mode { display: flex; gap: 8px; align-items: center; }
+.comment-mode select { flex: 1; min-width: 0; }
 .folder { display: flex; gap: 6px; }
 .folder input { flex: 1; }
 .saved { margin: 0; font-size: 13px; overflow-wrap: anywhere; }

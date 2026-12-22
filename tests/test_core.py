@@ -54,8 +54,10 @@ def tile_of(definition, tile_id, params):
     return {"id": tile_id, "kind": "user_" + definition["id"], "params": params}
 
 
-def run(tiles, home=None, comments=False):
+def run(tiles, home=None, comments=None):
     home = home or sample_home()
+    if comments:
+        home["settings"]["commentMode"] = comments
     script = {"id": "s", "name": "Upał", "tiles": tiles}
     home["scripts"] = [script]
     return generate(script, home)
@@ -112,8 +114,51 @@ class ActionTests(unittest.TestCase):
                    "set_global_file(1, get_global_file(1) + 1);")
 
     def test_comments_are_plain_ascii(self):
-        code = code_of([tile("roller_down", params={"device": "rol"})], comments=True)
+        code = code_of([tile("roller_down", params={"device": "rol"})], comments="names")
         self.assertEqual(code, "// Upal\nset_roller_down(11, 1); // Roleta lazienka")
+
+    def test_full_comments_say_what_each_tile_does(self):
+        code = code_of([
+            tile("rgb_set", "a", {"device": "rgb", "color": "#ff9933", "fade": 20}),
+            when(tile("weekdays", "c"), tile("temperature", "d", {"device": "heat", "op": "<", "value": 19.5}),
+                 then=[tile("sleep", "e", {"seconds": 2})], otherwise=[tile("stop", "f")]),
+            tile("group_lights", "g", {"groups": [1, 5], "value": 0, "rooms": ["p1"]}),
+        ], comments="full")
+        self.assertEqual(code, "\n".join([
+            "// Upal",
+            "// Ustaw kolor rgb na #ff9933 (R 100%, G 60%, B 20%) w 20 s",
+            "set_dimmer_set3x(8, 100, 2000, 60, 2000, 20, 2000);",
+            "// Jezeli: Dzien to pn, wt, sr, cz, pt ORAZ Temperatura heat mniej niz 19.5 C",
+            "var v1 = get_temperature(9, 4);",
+            "if (v1 != -100) {",
+            "  if ((get_wday() >= 1 && get_wday() <= 5) && v1 < 19.5) {",
+            "    // Czekaj 2 s",
+            "    sleep(2);",
+            "  } else {",
+            "    // W przeciwnym razie",
+            "    // Zakoncz skrypt",
+            "    return;",
+            "  }",
+            "}",
+            "// Ustaw grupe Swiatla, LED na 0 %, pietra: wszystkie, pokoje: Salon",
+            "set_group(34, 0xFFFFFFFE, 8, 0xFF, 0);",
+        ]))
+
+    def test_full_comments_are_the_default_and_never_reach_other_variants(self):
+        home = sample_home()
+        home["settings"]["comments"] = True  # left by an early version
+        variants = run([tile("output_on", params={"device": "out"})], home)["variants"]
+        self.assertIn("// Wlacz Lampa w salonie\n", variants["full"]["code"])
+        self.assertEqual(len(variants["full"]["lineMap"]), variants["full"]["code"].count("\n") + 1)
+        self.assertEqual(variants["plain"]["code"], "set_output_on(41, 16);")
+        self.assertNotIn("//", variants["min"]["code"])
+
+    def test_user_text_cannot_leave_the_comment(self):
+        for text in ("a\nset_output_on(1, 1);", "a\u2028b\r\nc", "x" * 200):
+            code = code_of([tile("notify_text", params={"device": "note", "title": "t", "message": text})],
+                           comments="full")
+            self.assertEqual(len(code.splitlines()), 3)
+            self.assertLess(len(code.splitlines()[1]), 120)
 
     def test_every_action_tile_generates_code(self):
         home = sample_home()
@@ -137,6 +182,9 @@ class ActionTests(unittest.TestCase):
                     params[field["name"]] = []
             with self.subTest(spec["kind"]):
                 self.assertTrue(code_of([tile(spec["kind"], params=params)], home=copy.deepcopy(home)))
+                comment = code_of([tile(spec["kind"], params=params)], home=copy.deepcopy(home),
+                                  comments="full").split("\n")[1]
+                self.assertRegex(comment, r"^// \w[^{}]*$")
 
 
 class ConditionTests(unittest.TestCase):
@@ -269,7 +317,7 @@ class UserBlockTests(unittest.TestCase):
             {"name": "lamp", "type": "device", "deviceType": "output"},
             {"name": "czas", "type": "number"}, {"name": "msg", "type": "text"}])
         params = {"p_lamp": "out", "p_czas": 3, "p_msg": "a\"b {{czas}}"}
-        code = code_of([tile_of(definition, "a", params)], home=self.home(definition), comments=True)
+        code = code_of([tile_of(definition, "a", params)], home=self.home(definition), comments="names")
         self.assertEqual(code.split("\n")[1:], ["// Moj blok", "set_output_on(41, 16);", "sleep(3);",
                                                  'printstr("a\\"b {{czas}}"); x(41);'])
 

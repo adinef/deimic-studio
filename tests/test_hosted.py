@@ -48,12 +48,31 @@ try {
   localStorage.setItem("deimic-studio", "{broken");
   out.damaged = await failure(api.loadHome());
   out.recovered = await api.importHome(home);
+  await api.saveHome({ ...home, revision: 1, scripts: [{ id: "s", name: "Test", runNote: "", tiles: [
+    { id: "t", kind: "rgb_set", params: { device: "rgb", color: "#ff9933", fade: 20 } }] }] });
   const frame = document.createElement("iframe");
   frame.src = "app-under-test";
   document.body.append(frame);
   for (let i = 0; i < 100 && !out.status; i++) {
     await new Promise((r) => setTimeout(r, 50));
     out.status = frame.contentDocument?.getElementById("save-state")?.textContent;
+  }
+  const shown = async (part) => {
+    for (let i = 0; i < 100; i++) {
+      const lines = [...frame.contentDocument.querySelectorAll(".code .line")].map((n) => n.textContent);
+      if (lines.some((line) => line.includes(part))) return lines;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return null;
+  };
+  out.fullComments = await shown("w 20 s");
+  const mode = frame.contentDocument.querySelector(".comment-mode select");
+  mode.selectedIndex = 1;
+  mode.dispatchEvent(new Event("change"));
+  out.nameComments = await shown("; // rgb");
+  for (let i = 0; i < 100 && !out.mode; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    out.mode = JSON.parse(localStorage.getItem("deimic-studio")).settings.commentMode;
   }
   out.banner = frame.contentDocument.getElementById("banner").textContent;
 } catch (e) { out.crash = String(e.stack); }
@@ -145,6 +164,11 @@ class BrowserStoreTests(HostedTestCase):
         self.assertEqual(out["names"], ["deimic-studio.json", "Test.js", "Test.bez-etykiet.js", "Test.min.js"])
         self.assertIn("uszkodzone", out["damaged"][1])
         self.assertEqual(out["recovered"], {"revision": 1})
+        command = "set_dimmer_set3x(8, 100, 2000, 60, 2000, 20, 2000);"
+        self.assertEqual(out["fullComments"],
+                         ["// Test", "// Ustaw kolor rgb na #ff9933 (R 100%, G 60%, B 20%) w 20 s", command])
+        self.assertEqual(out["nameComments"], ["// Test", command + " // rgb"])
+        self.assertEqual(out["mode"], "names")
         self.assertEqual((out["status"], out["banner"]), ("Zapisano w tej przeglądarce", ""))
 
 

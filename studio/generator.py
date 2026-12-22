@@ -4,6 +4,7 @@ The output sticks to old JavaScript (var, if, plain numbers) because the engine
 version on the module is not documented.
 """
 import json
+import re
 import unicodedata
 
 from studio import catalog
@@ -21,6 +22,9 @@ _WEATHER_ERROR = -100
 _DEVICE_ERROR = -1
 _ALL_LEVELS_OR_ROOMS = "0xFFFFFFFE"
 _ALL_SUBGROUPS = "0xFF"
+_FIELD = re.compile(r"\{(\w+)\}")
+_WEEKDAYS = ((1, "pn"), (2, "wt"), (3, "śr"), (4, "cz"), (5, "pt"), (6, "so"), (0, "nd"))
+_LONGEST_TEXT = 60  # of a user text quoted in a comment
 
 
 def js_number(value):
@@ -39,6 +43,11 @@ def ascii_comment(value):
     return " ".join(plain.split())
 
 
+def _rgb_levels(color):
+    """The three channels in percent."""
+    return [round(int(color[i:i + 2], 16) * 100 / 255) for i in (1, 3, 5)]
+
+
 def _bitmask(bits):
     mask = 0
     for bit in bits:
@@ -53,8 +62,10 @@ def _minutes(clock):
 
 class _Script:
     def __init__(self, home, comments):
+        """comments: "full" (what each tile does), "names" (of devices only) or None."""
         self.home = home
         self.comments = comments
+        self.specs = catalog.tiles_for(home)
         self.blocks = {catalog.USER_PREFIX + d["id"]: d for d in home.get("customTiles", [])}
         self.lines = []  # (text, tile id)
         self.depth = 0
@@ -234,8 +245,7 @@ class _Script:
 
     def do_rgb_set(self, p):
         time = js_number(p["fade"] * 100)
-        levels = [round(int(p["color"][i:i + 2], 16) * 100 / 255) for i in (1, 3, 5)]
-        channels = ", ".join(f"{level}, {time}" for level in levels)
+        channels = ", ".join(f"{level}, {time}" for level in _rgb_levels(p["color"]))
         return [f"set_dimmer_set3x({int(self.device(p)['address'])}, {channels});"]
 
     def do_rgb_wave(self, p):
@@ -357,8 +367,58 @@ class _Script:
         self.block(tiles, broken)
         self.depth -= 1
 
+    def _spoken(self, field, value):
+        """A field value the way the tile shows it."""
+        kind = field["type"]
+        if kind == "device":
+            return self.item("devices", value)["label"]
+        if kind == "variable":
+            return self.item("variables", value)["label"]
+        if kind == "place":
+            return self.item("places", value)["label"]
+        if kind == "number":
+            return js_number(value)
+        if kind == "select":
+            return next(label for option, label in field["options"] if option == value)
+        if kind == "flag":
+            return field["label"] if value else ""
+        if kind == "color":
+            red, green, blue = _rgb_levels(value)
+            return f"{value} (R {red}%, G {green}%, B {blue}%)"
+        if kind == "code":
+            return ""
+        if kind == "weekdays":
+            return ", ".join(label for day, label in _WEEKDAYS if day in value)
+        if kind == "multi":
+            return ", ".join(label for option, label in field["options"] if option in value) or "wszystkie"
+        if kind == "places":
+            return ", ".join(self.item("places", place)["label"] for place in value) or "wszystkie"
+        if kind == "floors":
+            return ", ".join(js_number(floor) for floor in value) or "wszystkie"
+        text = " ".join(str(value).split())
+        return text if len(text) <= _LONGEST_TEXT else text[:_LONGEST_TEXT] + "..."
+
+    def sentence(self, tile):
+        """The sentence from the tile with its fields filled in."""
+        spec = self.specs[tile["kind"]]
+        fields = {field["name"]: field for field in spec["fields"]}
+        return _FIELD.sub(
+            lambda match: self._spoken(fields[match[1]], tile["params"][match[1]])
+            if match[1] in fields else match[0], spec["sentence"])
+
+    def describe(self, tile):
+        """In the full mode puts a line saying what the tile does above its code."""
+        if self.comments != "full":
+            return
+        if tile["kind"] == "if":
+            joiner = " ORAZ " if tile["params"]["match"] == "all" else " LUB "
+            text = "Jeżeli: " + joiner.join(self.sentence(c) for c in tile["conditions"])
+        else:
+            text = self.sentence(tile)
+        self.add(f"// {ascii_comment(text)}", tile.get("id"))
+
     def comment_for(self, tile):
-        if not self.comments or "device" not in tile["params"]:
+        if self.comments != "names" or "device" not in tile["params"]:
             return ""
         label = ascii_comment(self.device(tile["params"])["label"])
         return f" // {label}" if label else ""
@@ -368,7 +428,9 @@ class _Script:
         own = [tile_id] + [c.get("id") for c in tile.get("conditions") or []]
         if broken.intersection(own):
             self.add("// ! pominieto niekompletny kafelek", tile_id)
-        elif kind == "if":
+            return
+        self.describe(tile)
+        if kind == "if":
             self.tile_if(tile, broken)
         elif kind == "once_per_day":
             slot, today = int(tile["params"]["slot"]), self.name("d")
@@ -390,7 +452,7 @@ class _Script:
             self.add("}", tile_id)
         elif kind in self.blocks:
             label = ascii_comment(self.blocks[kind]["name"])
-            if self.comments and label:
+            if self.comments == "names" and label:
                 self.add(f"// {label}", tile_id)
             for line in self.fill(tile).split("\n"):
                 self.add(line, tile_id)
@@ -420,6 +482,8 @@ class _Script:
         self.nested(tile.get("then"), broken)
         if tile.get("else"):
             self.add("} else {", tile_id)
+            if self.comments == "full":
+                self.add("  // W przeciwnym razie", tile_id)
             self.nested(tile.get("else"), broken)
         self.add("}", tile_id)
         if reads:
@@ -444,7 +508,9 @@ def generate(script, home):
     """Returns the script with labels, without them and minified, plus its problems."""
     problems = validate_script(script, home)
     broken = {p["tileId"] for p in problems if p["level"] == "error"}
-    full = _build(script, home, True, broken)
-    plain = _build(script, home, False, broken)
+    # Not "comments": homes saved by early versions hold a meaningless true there.
+    mode = "names" if home.get("settings", {}).get("commentMode") == "names" else "full"
+    full = _build(script, home, mode, broken)
+    plain = _build(script, home, None, broken)
     return {"variants": {"full": full, "plain": plain, "min": _variant(minify(plain["code"]), [])},
             "limit": catalog.SCRIPT_LIMIT, "problems": problems}

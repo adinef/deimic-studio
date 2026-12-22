@@ -1,11 +1,12 @@
 // The code side of the editor: three variants, their lengths, copying and saving to files.
 import * as api from "./api.js";
-import { el } from "./ui.js";
+import { el, selectBox } from "./ui.js";
 
 const VARIANTS = [["full", "z etykietami"], ["plain", "bez etykiet"], ["min", "zminifikowany"]];
+const COMMENT_MODES = [["full", "pełne opisy nad poleceniami"], ["names", "tylko nazwy urządzeń"]];
 const TOAST_DELAY = 800;
 
-export function createCodePanel(getApp, lightTile) {
+export function createCodePanel(getApp, lightTile, regenerate) {
   const node = el("aside", { class: "code" });
   const toast = document.getElementById("limit-toast");
   let view = "full";
@@ -86,6 +87,18 @@ export function createCodePanel(getApp, lightTile) {
     }, "Wybierz…"));
   }
 
+  function commentRow() {
+    const app = getApp();
+    const mode = app.home.settings.commentMode === "names" ? "names" : "full";
+    return el("label", { class: "comment-mode", title: "Dotyczy wariantu „z etykietami”" }, "Komentarze:",
+      selectBox(COMMENT_MODES, mode, (picked) => {
+        app.home.settings.commentMode = picked;
+        view = "full";
+        app.changed();
+        regenerate();
+      }));
+  }
+
   function draw() {
     if (!result || !script) return node.replaceChildren();
     const errors = result.problems.filter((p) => p.level === "error");
@@ -131,6 +144,7 @@ export function createCodePanel(getApp, lightTile) {
       errors.length
         ? el("p", { class: "problem" }, `Do poprawienia: ${errors.length}. Kopiowanie i zapis są zablokowane.`)
         : null,
+      commentRow(),
       el("div", { class: "variants" }, table),
       getApp().catalog.hosted ? null : folderRow(),
       el("button", { class: "button primary", disabled: blocked, onclick: (e) => saveFiles(e.target) },
