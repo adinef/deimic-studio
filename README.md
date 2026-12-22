@@ -1,0 +1,59 @@
+# Deimic Studio
+
+Układasz automatyzację z kafelków, a studio pisze skrypt dla Deimic ONE.
+Wymaga tylko Pythona (sprawdzone na 3.14), bez dodatkowych bibliotek.
+
+## Uruchomienie
+
+Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1:8737/`.
+
+## Jak z tego korzystać
+
+1. **Urządzenia.** Najpierw dodaj pomieszczenie (bez tego nie dodasz urządzenia). W DEIMIC Configurator kliknij kilka urządzeń (wstawią się do kodu),
+   skopiuj kod i użyj „Wklej z konfiguratora”. Potem nadaj etykiety.
+2. **Skrypty.** Nowy skrypt albo szablon. Kafelki przeciągasz na szynę lub klikasz.
+3. **Symulator.** Ustaw godzinę i pogodę, kliknij „Uruchom”. Nic nie trafia do domu.
+4. **Kopiuj** jeden z wariantów (z etykietami, bez, zminifikowany) i wklej do konfiguratora.
+   Wariant dłuższy niż 4095 znaków ma zablokowane kopiowanie. Najpierw użyj tam testu skryptu.
+5. **Zapisz do plików** tworzy `Nazwa.js`, `Nazwa.bez-etykiet.js` i `Nazwa.min.js` w wybranym
+   katalogu, a bez wyboru w `scripts/` obok aplikacji.
+
+## Zmiany w urządzeniach
+
+Zakładka „Urządzenia” otwiera się jako podgląd. „Edytuj” pozwala zmieniać kopię danych,
+a „Zapisz zmiany” pokazuje listę tego, co dodane, usunięte i zmienione, i dopiero po
+potwierdzeniu zapisuje. Każde usunięcie też pyta o potwierdzenie.
+
+## Własne bloki
+
+„Nowy blok” w palecie tworzy własną instrukcję albo warunek z kodu. `{{nazwa}}` w kodzie
+staje się polem na kafelku (urządzenie, liczba, tekst albo zmienna) z Twoją etykietą.
+
+## Zanim pierwszy raz wgrasz skrypt
+
+Uruchom w konfiguratorze `tests/probe.js` (testem skryptu). Sprawdza, czy silnik Deimica
+rozumie konstrukcje, których używa generator. Nie steruje urządzeniami, zapisuje tylko
+zmienną 900. Na końcu konsoli powinno być `KONIEC OK`.
+Potem uruchom tak samo `tests/probe.min.js`: to ten sam test po minifikacji.
+
+## Dane
+
+Wszystko (urządzenia, pomieszczenia, zmienne, własne bloki, skrypty i ustawienia) leży w bazie
+SQLite `data/dom.db`; stan sprzed ostatniego zapisu w `data/dom.db.bak`. Dane ze starszej wersji
+(`data/dom.json`) wczytują się do bazy same, a plik zostaje nietknięty.
+
+„Eksportuj” pobiera całość jako jeden plik JSON, „Importuj” **zastępuje** całość zawartością
+takiego pliku.
+
+## Czego studio nie robi
+
+- Nie wgrywa skryptów do modułu i nie steruje domem.
+- Nie zamienia istniejącego JavaScriptu z powrotem na kafelki.
+- Symulator to atrapa napisana na podstawie instrukcji (`script_help.pdf`, wersja 1.4).
+  Prawdziwy moduł może zachować się inaczej.
+
+## Testy
+
+    python -m unittest discover tests
+
+Test symulatora potrzebuje Microsoft Edge (bez niego jest pomijany).

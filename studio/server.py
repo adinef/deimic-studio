@@ -1,0 +1,160 @@
+"""Local HTTP server: static files from web/ and a small JSON API."""
+import json
+import subprocess
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from studio import catalog, exporter, importer
+from studio.generator import generate
+from studio.store import ConflictError, Store, StoreError
+from studio.validation import check_block
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "web"
+MAX_BODY = 2 * 1024 * 1024
+MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+        ".css": "text/css; charset=utf-8"}
+PAGE_POLICY = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+               "frame-ancestors 'none'")
+# The simulator evaluates the generated code, so it gets no network at all.
+WORKER_POLICY = "default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'none'"
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "DeimicStudio"
+
+    def log_message(self, format, *args):
+        pass
+
+    def _reply(self, status, body, content_type, policy=PAGE_POLICY, download=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", policy)
+        if download:
+            self.send_header("Content-Disposition", f'attachment; filename="{download}"')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, data, status=HTTPStatus.OK):
+        self._reply(status, json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                    "application/json; charset=utf-8")
+
+    def _error(self, status, message):
+        self._json({"error": message}, status)
+
+    def _trusted(self):
+        """Blocks other web pages (DNS rebinding, cross-site requests)."""
+        port = self.server.server_address[1]
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        origin = self.headers.get("Origin")
+        return (self.headers.get("Host") in hosts
+                and (origin is None or origin in {f"http://{host}" for host in hosts}))
+
+    def _body(self):
+        """Returns the parsed JSON body, or None after replying with an error."""
+        if self.headers.get_content_type() != "application/json":
+            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Oczekiwano JSON")
+            return None
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            length = -1
+        if not 0 <= length <= MAX_BODY:
+            self.close_connection = True
+            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Za duże żądanie")
+            return None
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._error(HTTPStatus.BAD_REQUEST, "Błędny JSON")
+            return None
+
+    def do_GET(self):
+        if not self._trusted():
+            return self._error(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
+        path = self.path.split("?", 1)[0]
+        if path == "/api/catalog":
+            return self._json({"tiles": catalog.TILES, "deviceTypes": catalog.DEVICE_TYPES,
+                               "registerTypes": catalog.REGISTER_TYPES, "templates": catalog.TEMPLATES,
+                               "limit": catalog.SCRIPT_LIMIT,
+                               "defaultScriptsDir": str(exporter.folder_for({}, self.server.root))})
+        if path == "/api/home":
+            try:
+                return self._json(self.server.store.load())
+            except StoreError as error:
+                return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, str(error))
+        if path == "/api/export":
+            try:
+                body = json.dumps(self.server.store.load(), ensure_ascii=False, indent=2).encode("utf-8")
+            except StoreError as error:
+                return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, str(error))
+            return self._reply(HTTPStatus.OK, body, "application/json; charset=utf-8",
+                               download="deimic-studio.json")
+        self._static(path)
+
+    def _static(self, path):
+        name = "index.html" if path == "/" else path.lstrip("/")
+        file = (WEB / name).resolve()
+        if file.parent != WEB or file.suffix not in MIME or not file.is_file():
+            return self._error(HTTPStatus.NOT_FOUND, "Nie ma takiej strony")
+        policy = WORKER_POLICY if file.name == "sim-worker.js" else PAGE_POLICY
+        self._reply(HTTPStatus.OK, file.read_bytes(), MIME[file.suffix], policy)
+
+    def do_PUT(self):
+        if not self._trusted():
+            return self._error(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
+        if self.path != "/api/home":
+            return self._error(HTTPStatus.NOT_FOUND, "Nie ma takiego zasobu")
+        home = self._body()
+        if home is None:
+            return
+        try:
+            self._json({"revision": self.server.store.save(home)})
+        except ConflictError as error:
+            self._error(HTTPStatus.CONFLICT, str(error))
+        except StoreError as error:
+            self._error(HTTPStatus.BAD_REQUEST, str(error))
+        except OSError as error:
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"Nie udało się zapisać: {error}")
+
+    def do_POST(self):
+        if not self._trusted():
+            return self._error(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
+        if self.path not in ("/api/generate", "/api/import", "/api/check-block",
+                             "/api/save-script", "/api/pick-folder", "/api/import-home"):
+            return self._error(HTTPStatus.NOT_FOUND, "Nie ma takiego zasobu")
+        body = self._body()
+        if body is None:
+            return
+        try:
+            if self.path == "/api/import-home":
+                self._json({"revision": self.server.store.replace(body["home"])})
+            elif self.path == "/api/save-script":
+                self._json(exporter.save_script(body["script"], body["home"], self.server.root))
+            elif self.path == "/api/pick-folder":
+                initial = exporter.folder_for(body["home"], self.server.root)
+                self._json({"folder": exporter.pick_folder(initial if initial.is_dir() else self.server.root)})
+            elif self.path == "/api/check-block":
+                self._json({"messages": check_block(body["block"])})
+            elif self.path == "/api/generate":
+                self._json(generate(body["script"], body["home"]))
+            else:
+                self._json({"devices": importer.find_devices(str(body["code"]), body.get("known", []))})
+        except (KeyError, TypeError, ValueError, AttributeError, StopIteration) as error:
+            message = str(error) if isinstance(error, ValueError) else f"Błędne dane: {error!r}"
+            self._error(HTTPStatus.BAD_REQUEST, message)
+        except StoreError as error:
+            self._error(HTTPStatus.BAD_REQUEST, str(error))
+        except (OSError, subprocess.SubprocessError) as error:
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, str(error))
+
+
+def create_server(data_file=ROOT / "data" / "dom.db", port=8737, root=ROOT):
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.store = Store(data_file)
+    server.root = Path(root)
+    return server

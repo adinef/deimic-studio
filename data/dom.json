@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "revision": 33,
+  "settings": {
+    "slotBase": 900,
+    "comments": true
+  },
+  "places": [
+    {
+      "id": "p1r27lhm",
+      "label": "salon",
+      "levelId": 1,
+      "roomId": 1
+    }
+  ],
+  "devices": [
+    {
+      "id": "dpgmcov9",
+      "label": "lampa",
+      "type": "rgb",
+      "address": 12,
+      "number": 1,
+      "placeId": "p1r27lhm"
+    },
+    {
+      "id": "dki14o1w",
+      "label": "klimatyzator",
+      "type": "climate",
+      "address": 2,
+      "number": 1,
+      "placeId": "p1r27lhm"
+    }
+  ],
+  "variables": [],
+  "scripts": [
+    {
+      "id": "si72qs5p",
+      "name": "Skrypt 1",
+      "runNote": "",
+      "tiles": [
+        {
+          "id": "tliqcv8g",
+          "kind": "if",
+          "params": {
+            "match": "all"
+          },
+          "conditions": [
+            {
+              "id": "t5d0ae31",
+              "kind": "hours",
+              "params": {
+                "start": "08:00",
+                "end": "16:00"
+              }
+            }
+          ],
+          "then": [
+            {
+              "id": "t9lq4fkr",
+              "kind": "climate_on",
+              "params": {
+                "device": "dki14o1w"
+              }
+            }
+          ],
+          "else": [
+            {
+              "id": "tkwqkks3",
+              "kind": "climate_off",
+              "params": {
+                "device": "dki14o1w"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sic7a2xs",
+      "name": "Skrypt 2",
+      "runNote": "",
+      "tiles": []
+    }
+  ]
+}

@@ -1,0 +1,450 @@
+"""Turns a tile tree into a Deimic script and remembers which tile made which line.
+
+The output sticks to old JavaScript (var, if, plain numbers) because the engine
+version on the module is not documented.
+"""
+import json
+import unicodedata
+
+from studio import catalog
+from studio.minify import minify
+from studio.validation import validate_script
+
+_WEATHER_CALLS = {
+    "temp": "get_weather_temp()", "temp_min": "get_weather_temp_min()",
+    "temp_max": "get_weather_temp_max()", "wind": "get_weather_wind_speed()",
+    "wind_dir": "get_weather_wind_dir()", "cloud": "get_weather_cloud()",
+    "humidity": "get_weather_humidity()", "pressure": "get_weather_pressure()",
+}
+_FRACTIONS = ("cloud", "humidity")  # reported by the module as 0..1
+_WEATHER_ERROR = -100
+_DEVICE_ERROR = -1
+_ALL_LEVELS_OR_ROOMS = "0xFFFFFFFE"
+_ALL_SUBGROUPS = "0xFF"
+
+
+def js_number(value):
+    rounded = round(float(value), 4)
+    return str(int(rounded)) if rounded.is_integer() else repr(rounded)
+
+
+def js_string(value):
+    encoded = json.dumps(str(value), ensure_ascii=False)
+    return encoded.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+def ascii_comment(value):
+    plain = str(value).replace("ł", "l").replace("Ł", "L")
+    plain = unicodedata.normalize("NFKD", plain).encode("ascii", "ignore").decode("ascii")
+    return " ".join(plain.split())
+
+
+def _bitmask(bits):
+    mask = 0
+    for bit in bits:
+        mask |= 1 << int(bit)
+    return mask
+
+
+def _minutes(clock):
+    hours, minutes = clock.split(":")
+    return int(hours) * 60 + int(minutes)
+
+
+class _Script:
+    def __init__(self, home, comments):
+        self.home = home
+        self.comments = comments
+        self.blocks = {catalog.USER_PREFIX + d["id"]: d for d in home.get("customTiles", [])}
+        self.lines = []  # (text, tile id)
+        self.depth = 0
+        self.counter = 0
+        self.reads = []  # (variable name, call, error value) of the current "if"
+
+    # -- helpers
+
+    def add(self, line, tile_id):
+        self.lines.append(("  " * self.depth + line, tile_id))
+
+    def name(self, prefix):
+        self.counter += 1
+        return f"{prefix}{self.counter}"
+
+    def read(self, call, error):
+        variable = self.name("v")
+        self.reads.append((variable, call, error))
+        return variable
+
+    def item(self, collection, item_id):
+        return next(entry for entry in self.home[collection] if entry["id"] == item_id)
+
+    def device(self, params):
+        return self.item("devices", params["device"])
+
+    def target(self, params):
+        """The "address, number" argument pair of a device."""
+        found = self.device(params)
+        return f"{int(found['address'])}, {int(found['number'])}"
+
+    def modbus(self, params):
+        found = self.device(params)
+        return f"{int(found['address'])}, {int(found['number'])}, {int(found['registerType'])}"
+
+    def global_functions(self, params):
+        var = self.item("variables", params["variable"])
+        suffix = "_file" if var["persistent"] else ""
+        return var, f"get_global{suffix}", f"set_global{suffix}"
+
+    # -- blocks written by the user
+
+    def _value(self, param, value, part):
+        kind = param["type"]
+        if kind == "number":
+            text = js_number(value)
+            return f"({text})" if text.startswith("-") else text
+        if kind == "text":
+            return js_string(value)
+        if kind == "variable":
+            return str(int(self.item("variables", value)["slot"]))
+        found = self.item("devices", value)
+        if part:
+            return str(int(found[part]))
+        if found["type"] == "sonos":
+            return js_string(found.get("zone", ""))
+        if found["type"] == "notification":
+            return str(int(found["number"]))
+        if found["type"] == "modbus":
+            return self.modbus({"device": value})
+        return self.target({"device": value})
+
+    def fill(self, tile):
+        """The code of a user block with its {{placeholders}} replaced, in one pass."""
+        definition = self.blocks[tile["kind"]]
+        params = {param["name"]: param for param in definition["params"]}
+        return catalog.PLACEHOLDER.sub(
+            lambda match: self._value(params[match[1]], tile["params"]["p_" + match[1]], match[2]),
+            definition["code"].replace("\r\n", "\n").strip())
+
+    # -- conditions
+
+    def condition(self, tile):
+        if tile["kind"] in self.blocks:
+            return " ".join(self.fill(tile).split("\n"))
+        return getattr(self, "if_" + tile["kind"])(tile["params"])
+
+    def if_hours(self, p):
+        start, end = _minutes(p["start"]), _minutes(p["end"])
+        now = "get_hr() * 60 + get_min()"
+        joiner = "&&" if start < end else "||"
+        return f"{now} >= {start} {joiner} {now} < {end}"
+
+    def if_weekdays(self, p):
+        days = sorted(set(p["days"]))
+        if len(days) == 7:
+            return "get_wday() >= 0"
+        if len(days) > 2 and days[-1] - days[0] == len(days) - 1:
+            return f"get_wday() >= {days[0]} && get_wday() <= {days[-1]}"
+        return " || ".join(f"get_wday() == {day}" for day in days)
+
+    def if_daylight(self, p):
+        return f"get_light() == {p['light']}"
+
+    def if_sun(self, p):
+        event = f"get_{p['event']}_time()"
+        offset = p["offset"]
+        if offset:
+            sign = "+" if offset > 0 else "-"
+            event += f" {sign} {js_number(abs(offset) / 60)}"
+        return f"get_time() {p['relation']} {event}"
+
+    def if_weather(self, p):
+        value = p["value"] / 100 if p["metric"] in _FRACTIONS else p["value"]
+        reading = self.read(_WEATHER_CALLS[p["metric"]], _WEATHER_ERROR)
+        return f"{reading} {p['op']} {js_number(value)}"
+
+    def if_rain(self, p):
+        reading = self.read("get_weather_raining()", _WEATHER_ERROR)
+        return f"{reading} == {p['raining']}"
+
+    def if_temperature(self, p):
+        reading = self.read(f"get_temperature({self.target(p)})", _WEATHER_ERROR)
+        return f"{reading} {p['op']} {js_number(p['value'])}"
+
+    def if_room_temperature(self, p):
+        place = self.item("places", p["place"])
+        call = f"get_temperature_room({int(place['levelId'])}, {int(place['roomId'])})"
+        return f"{self.read(call, _WEATHER_ERROR)} {p['op']} {js_number(p['value'])}"
+
+    def _device_read(self, function, p, operator, value):
+        reading = self.read(f"{function}({self.target(p)})", _DEVICE_ERROR)
+        return f"{reading} {operator} {js_number(value)}"
+
+    def if_output_state(self, p):
+        return self._device_read("get_output", p, "==", p["state"])
+
+    def if_dimmer_level(self, p):
+        return self._device_read("get_dimmer", p, p["op"], p["value"])
+
+    def if_roller_state(self, p):
+        return self._device_read("get_roller", p, "==", p["state"])
+
+    def if_input_state(self, p):
+        return self._device_read("get_input", p, "==", p["state"])
+
+    def if_heat_state(self, p):
+        return self._device_read("get_heat", p, "==", p["state"])
+
+    def if_recuperator_gear(self, p):
+        return self._device_read("get_recuperator", p, p["op"], p["value"])
+
+    def if_counter(self, p):
+        return self._device_read("get_counter_value", p, p["op"], p["value"])
+
+    def if_modbus(self, p):
+        reading = self.read(f"get_modbus_register({self.modbus(p)})[0]", _DEVICE_ERROR)
+        return f"{reading} {p['op']} {js_number(p['value'])}"
+
+    def if_variable_is(self, p):
+        var, getter, _ = self.global_functions(p)
+        return f"{getter}({int(var['slot'])}) {p['op']} {js_number(p['value'])}"
+
+    # -- actions: each returns a list of statements
+
+    def do_output_on(self, p):
+        return [f"set_output_on({self.target(p)});"]
+
+    def do_output_off(self, p):
+        return [f"set_output_off({self.target(p)});"]
+
+    def do_output_toggle(self, p):
+        return [f"set_output_toggle({self.target(p)});"]
+
+    def do_output_for(self, p):
+        return [f"set_output_set({self.target(p)}, 0, {js_number(p['seconds'] * 10)}, 0);"]
+
+    def do_dimmer_set(self, p):
+        return [f"set_dimmer_set({self.target(p)}, {js_number(p['value'])}, {js_number(p['fade'] * 100)});"]
+
+    def do_dimmer_for(self, p):
+        return [f"set_dimmer_settime({self.target(p)}, {js_number(p['value'])}, "
+                f"{js_number(p['fade'] * 100)}, {js_number(p['hold'])});"]
+
+    def do_dimmer_toggle(self, p):
+        return [f"set_dimmer_toggle({self.target(p)}, {js_number(p['value'])}, {js_number(p['fade'] * 100)});"]
+
+    def do_rgb_set(self, p):
+        time = js_number(p["fade"] * 100)
+        levels = [round(int(p["color"][i:i + 2], 16) * 100 / 255) for i in (1, 3, 5)]
+        channels = ", ".join(f"{level}, {time}" for level in levels)
+        return [f"set_dimmer_set3x({int(self.device(p)['address'])}, {channels});"]
+
+    def do_rgb_wave(self, p):
+        return [f"set_dimmer_wavergb({self.target(p)}, {max(1, round(p['period'] / 0.76))});"]
+
+    def do_roller_up(self, p):
+        return [f"set_roller_up({self.target(p)});"]
+
+    def do_roller_down(self, p):
+        return [f"set_roller_down({self.target(p)});"]
+
+    def do_roller_stop(self, p):
+        return [f"set_roller_stop({self.target(p)});"]
+
+    def do_heat_profile(self, p):
+        return [f"set_heatprofile({self.target(p)}, {p['profile']});"]
+
+    def do_recuperator_set(self, p):
+        return [f"set_recuperatorset({self.target(p)}, {js_number(p['gear'])});"]
+
+    def do_recuperator_stop(self, p):
+        return [f"set_recuperatorstop({self.target(p)});"]
+
+    def do_climate_on(self, p):
+        return [f"set_climaon({self.target(p)});"]
+
+    def do_climate_off(self, p):
+        return [f"set_climaoff({self.target(p)});"]
+
+    def do_water_on(self, p):
+        return [f"set_water_on({self.target(p)}, {js_number(p['minutes'])});"]
+
+    def do_water_off(self, p):
+        return [f"set_water_off({self.target(p)});"]
+
+    def do_water_block(self, p):
+        return [f"set_water_block(get_time_t() + {js_number(p['hours'] * 3600)});"]
+
+    def _place_masks(self, p):
+        rooms = [self.item("places", place_id)["roomId"] for place_id in p["rooms"]]
+        levels = str(_bitmask(p["floors"])) if p["floors"] else _ALL_LEVELS_OR_ROOMS
+        room_mask = str(_bitmask(rooms)) if rooms else _ALL_LEVELS_OR_ROOMS
+        return f"{levels}, {room_mask}"
+
+    def do_group_lights(self, p):
+        return [f"set_group({_bitmask(p['groups'])}, {self._place_masks(p)}, "
+                f"{_ALL_SUBGROUPS}, {js_number(p['value'])});"]
+
+    def do_group_rollers(self, p):
+        subgroup = str(_bitmask(p["directions"])) if p["directions"] else _ALL_SUBGROUPS
+        return [f"set_roller_group{p['move']}({_bitmask(p['groups'])}, {self._place_masks(p)}, {subgroup});"]
+
+    def do_notify(self, p):
+        return [f"notification_send({int(self.device(p)['number'])});"]
+
+    def do_notify_text(self, p):
+        message = js_string(p["message"])
+        if p["time"]:
+            message += ' + " " + get_hr() + ":" + (get_min() < 10 ? "0" : "") + get_min()'
+        return [f"notification_send_text({int(self.device(p)['number'])}, {js_string(p['title'])}, {message});"]
+
+    def _sonos(self, command, p, *arguments):
+        payload = ";;".join(["sonos", command, self.device(p).get("zone", ""), *arguments])
+        return f'send_udp("127.0.0.1", 5010, {js_string(payload)});'
+
+    def do_sonos(self, p):
+        return [self._sonos(p["command"], p)]
+
+    def do_sonos_volume(self, p):
+        return [self._sonos("volume", p, js_number(p["value"]))]
+
+    def do_sonos_say(self, p):
+        command = "say_restore" if p["restore"] else "say"
+        return [self._sonos(command, p, p["message"], p["language"], js_number(p["volume"]))]
+
+    def _send(self, function, p):
+        data = js_string(p["data"])
+        if p["crlf"]:
+            data += " + String.fromCharCode(13) + String.fromCharCode(10)"
+        return [f"{function}({js_string(p['host'])}, {js_number(p['port'])}, {data});"]
+
+    def do_udp(self, p):
+        return self._send("send_udp", p)
+
+    def do_tcp(self, p):
+        return self._send("send_tcp", p)
+
+    def do_modbus_write(self, p):
+        return [f"set_modbus_register({self.modbus(p)}, {js_number(p['value'])});"]
+
+    def do_variable_set(self, p):
+        var, getter, setter = self.global_functions(p)
+        slot = int(var["slot"])
+        value = js_number(p["value"])
+        if p["operation"] == "add":
+            value = f"{getter}({slot}) + {value}"
+        return [f"{setter}({slot}, {value});"]
+
+    def do_custom(self, p):
+        return p["code"].replace("\r\n", "\n").rstrip().split("\n")
+
+    def do_sleep(self, p):
+        seconds = p["seconds"]
+        if float(seconds).is_integer():
+            return [f"sleep({int(seconds)});"]
+        return [f"msleep({js_number(seconds * 1000)});"]
+
+    def do_stop(self, p):
+        return ["return;"]
+
+    # -- tree
+
+    def block(self, tiles, broken):
+        for tile in tiles or []:
+            self.tile(tile, broken)
+
+    def nested(self, tiles, broken):
+        self.depth += 1
+        self.block(tiles, broken)
+        self.depth -= 1
+
+    def comment_for(self, tile):
+        if not self.comments or "device" not in tile["params"]:
+            return ""
+        label = ascii_comment(self.device(tile["params"])["label"])
+        return f" // {label}" if label else ""
+
+    def tile(self, tile, broken):
+        tile_id, kind = tile.get("id"), tile.get("kind")
+        own = [tile_id] + [c.get("id") for c in tile.get("conditions") or []]
+        if broken.intersection(own):
+            self.add("// ! pominieto niekompletny kafelek", tile_id)
+        elif kind == "if":
+            self.tile_if(tile, broken)
+        elif kind == "once_per_day":
+            slot, today = int(tile["params"]["slot"]), self.name("d")
+            self.add(f"var {today} = get_year() * 1000 + get_yday();", tile_id)
+            self.add(f"if (get_global_file({slot}) != {today}) {{", tile_id)
+            self.depth += 1
+            self.add(f"set_global_file({slot}, {today});", tile_id)
+            self.depth -= 1
+            self.nested(tile.get("then"), broken)
+            self.add("}", tile_id)
+        elif kind == "throttle":
+            slot = int(tile["params"]["slot"])
+            wait = js_number(tile["params"]["minutes"] * 60)
+            self.add(f"if (get_time_t() - get_global_file({slot}) >= {wait}) {{", tile_id)
+            self.depth += 1
+            self.add(f"set_global_file({slot}, get_time_t());", tile_id)
+            self.depth -= 1
+            self.nested(tile.get("then"), broken)
+            self.add("}", tile_id)
+        elif kind in self.blocks:
+            label = ascii_comment(self.blocks[kind]["name"])
+            if self.comments and label:
+                self.add(f"// {label}", tile_id)
+            for line in self.fill(tile).split("\n"):
+                self.add(line, tile_id)
+        else:
+            statements = getattr(self, "do_" + kind)(tile["params"])
+            statements[0] += self.comment_for(tile)
+            for statement in statements:
+                self.add(statement, tile_id)
+
+    def tile_if(self, tile, broken):
+        """Skips the whole tile, "else" included, when any reading fails."""
+        tile_id = tile.get("id")
+        self.reads = []
+        expressions = [self.condition(c) for c in tile["conditions"]]
+        joiner = " && " if tile["params"]["match"] == "all" else " || "
+        if len(expressions) > 1:
+            expressions = [f"({e})" if "&&" in e or "||" in e or "?" in e else e for e in expressions]
+        reads, self.reads = self.reads, []
+
+        for variable, call, _ in reads:
+            self.add(f"var {variable} = {call};", tile_id)
+        if reads:
+            guard = " && ".join(f"{variable} != {error}" for variable, _, error in reads)
+            self.add(f"if ({guard}) {{", tile_id)
+            self.depth += 1
+        self.add(f"if ({joiner.join(expressions)}) {{", tile_id)
+        self.nested(tile.get("then"), broken)
+        if tile.get("else"):
+            self.add("} else {", tile_id)
+            self.nested(tile.get("else"), broken)
+        self.add("}", tile_id)
+        if reads:
+            self.depth -= 1
+            self.add("}", tile_id)
+
+
+def _variant(code, line_map):
+    # Deimic does not say whether it counts characters or bytes; bytes is the safe choice.
+    return {"code": code, "lineMap": line_map, "length": len(code.encode("utf-8"))}
+
+
+def _build(script, home, comments, broken):
+    builder = _Script(home, comments)
+    if comments and script.get("name"):
+        builder.add(f"// {ascii_comment(script['name'])}", None)
+    builder.block(script.get("tiles"), broken)
+    return _variant("\n".join(line for line, _ in builder.lines), [tile_id for _, tile_id in builder.lines])
+
+
+def generate(script, home):
+    """Returns the script with labels, without them and minified, plus its problems."""
+    problems = validate_script(script, home)
+    broken = {p["tileId"] for p in problems if p["level"] == "error"}
+    full = _build(script, home, True, broken)
+    plain = _build(script, home, False, broken)
+    return {"variants": {"full": full, "plain": plain, "min": _variant(minify(plain["code"]), [])},
+            "limit": catalog.SCRIPT_LIMIT, "problems": problems}

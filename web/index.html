@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <title>Deimic Studio</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">Deimic Studio</div>
+    <nav>
+      <button class="tab" data-view="scripts">Skrypty</button>
+      <button class="tab" data-view="devices">Urządzenia</button>
+    </nav>
+    <div id="save-state" class="save-state"></div>
+    <button id="export" class="head-button" title="Urządzenia, skrypty, bloki i ustawienia w jednym pliku">Eksportuj</button>
+    <button id="import" class="head-button">Importuj</button>
+    <input id="import-file" type="file" accept=".json,application/json" hidden>
+  </header>
+  <div id="banner" class="banner" hidden></div>
+  <main id="view"></main>
+  <div id="limit-toast" class="toast" hidden></div>
+  <div id="dialog-host"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

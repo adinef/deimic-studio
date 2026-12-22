@@ -1,0 +1,282 @@
+"""Single source of truth for device types, tiles and templates.
+
+The frontend draws tiles from this data and the generator turns them into code.
+A sentence holds field placeholders such as "Włącz {device}".
+"""
+
+import re
+
+SCRIPT_LIMIT = 4095
+
+USER_PREFIX = "user_"
+# {{name}}, {{name.address}} or {{name.number}} inside the code of a user block
+PLACEHOLDER = re.compile(r"\{\{\s*(\w+)(?:\.(address|number))?\s*\}\}")
+PARAM_TYPES = ("device", "number", "text", "variable")
+
+# address/number: caption of the input in the UI, None when the type does not use it
+DEVICE_TYPES = {
+    "output": {"label": "Wyjście", "address": "Adres", "number": "Nr wyjścia"},
+    "dimmer": {"label": "Ściemniacz", "address": "Adres", "number": "Nr kanału"},
+    "rgb": {"label": "RGB", "address": "Adres", "number": "Nr kanału"},
+    "roller": {"label": "Roleta", "address": "Adres", "number": "Nr rolety"},
+    "input": {"label": "Wejście", "address": "Adres", "number": "Nr wejścia"},
+    "heating": {"label": "Ogrzewanie", "address": "Adres", "number": "Nr sekcji"},
+    "recuperator": {"label": "Rekuperator", "address": "Adres", "number": "Numer"},
+    "climate": {"label": "Klimakonwektor", "address": "Adres", "number": "Numer"},
+    "watering": {"label": "Podlewanie", "address": "Adres", "number": "Nr sekcji"},
+    "counter": {"label": "Licznik", "address": "Adres", "number": "Nr wejścia"},
+    "modbus": {"label": "Rejestr Modbus", "address": "Nr urządzenia", "number": "Adres rejestru"},
+    "notification": {"label": "Powiadomienie", "address": None, "number": "Numer"},
+    "sonos": {"label": "Strefa Sonos", "address": None, "number": None},
+}
+
+REGISTER_TYPES = [[0, "Coil"], [1, "Discrete input"], [2, "Input register"], [3, "Holding register"]]
+
+COMPARISONS = [[">", "więcej niż"], [">=", "co najmniej"], ["<", "mniej niż"], ["<=", "najwyżej"],
+               ["==", "równe"], ["!=", "różne od"]]
+ON_OFF = [[1, "włączone"], [0, "wyłączone"]]
+WEATHER_METRICS = [["temp", "temperatura (°C)"], ["temp_min", "temp. minimalna dziś (°C)"],
+                   ["temp_max", "temp. maksymalna dziś (°C)"], ["wind", "wiatr (m/s)"],
+                   ["wind_dir", "kierunek wiatru (°)"], ["cloud", "zachmurzenie (%)"],
+                   ["humidity", "wilgotność (%)"], ["pressure", "ciśnienie (hPa)"]]
+LIGHT_GROUPS = [[1, "Światła"], [2, "Gniazdka i radio"], [3, "Bramy"], [4, "Światła zewnętrzne"],
+                [5, "LED"], [6, "Techniczne"]]
+ROLLER_GROUPS = [[1, "Rolety"], [2, "Żaluzje fasadowe"], [4, "Markizy"], [5, "Projektor"]]
+DIRECTIONS = [[0, "N"], [1, "NE"], [2, "E"], [3, "SE"], [4, "S"], [5, "SW"], [6, "W"], [7, "NW"]]
+SONOS_COMMANDS = [["play", "Odtwarzaj"], ["pause", "Pauza"], ["play_pause", "Odtwarzaj lub pauza"],
+                  ["stop", "Zatrzymaj"], ["next", "Następny utwór"], ["previous", "Poprzedni utwór"],
+                  ["mute", "Wycisz"], ["unmute", "Cofnij wyciszenie"], ["snapshot", "Zapamiętaj stan"],
+                  ["restore", "Przywróć stan"]]
+
+
+def _field(name, kind, **extra):
+    return {"name": name, "type": kind, **extra}
+
+
+def device(*types, name="device"):
+    return _field(name, "device", deviceTypes=list(types))
+
+
+def number(name, default, minimum, maximum, integer=True):
+    return _field(name, "number", default=default, min=minimum, max=maximum, integer=integer)
+
+
+def select(name, options, default=None):
+    return _field(name, "select", options=options, default=options[0][0] if default is None else default)
+
+
+def text(name, default="", optional=False, placeholder=""):
+    return _field(name, "text", default=default, optional=optional, placeholder=placeholder)
+
+
+def multi(name, options, default=None):
+    """A multiple choice; an empty selection is meaningful only when the tile says so."""
+    return _field(name, "multi", options=options, default=default or [])
+
+
+def clock(name, default):
+    return _field(name, "time", default=default)
+
+
+def variable():
+    return _field("variable", "variable")
+
+
+def flag(name, label, default=False):
+    return _field(name, "flag", label=label, default=default)
+
+
+def _tile(kind, group, category, title, sentence, fields=(), containers=()):
+    return {"kind": kind, "group": group, "category": category, "title": title,
+            "sentence": sentence, "fields": list(fields), "containers": list(containers)}
+
+
+def _action(kind, group, title, sentence, *fields):
+    return _tile(kind, group, "action", title, sentence, fields)
+
+
+def _condition(kind, title, sentence, *fields):
+    return _tile(kind, "Warunki", "condition", title, sentence, fields)
+
+
+_floors = _field("floors", "floors", default=[])
+_rooms = _field("rooms", "places", default=[])
+_value = number("value", 0, -1000000, 1000000)
+
+TILES = [
+    _tile("if", "Logika", "logic", "Jeżeli", "Jeżeli spełnione są {match}",
+          [select("match", [["all", "wszystkie warunki"], ["any", "dowolny z warunków"]])],
+          ["conditions", "then", "else"]),
+    _tile("once_per_day", "Logika", "logic", "Raz dziennie", "Najwyżej raz dziennie", containers=["then"]),
+    _tile("throttle", "Logika", "logic", "Nie częściej niż", "Nie częściej niż co {minutes} min",
+          [number("minutes", 10, 1, 10080)], ["then"]),
+    _tile("sleep", "Logika", "logic", "Czekaj", "Czekaj {seconds} s",
+          [number("seconds", 1, 0.1, 3600, integer=False)]),
+    _tile("stop", "Logika", "logic", "Zakończ skrypt", "Zakończ skrypt"),
+
+    _condition("hours", "Godziny", "Godzina od {start} do {end}", clock("start", "08:00"), clock("end", "16:00")),
+    _condition("weekdays", "Dni tygodnia", "Dzień to {days}",
+               _field("days", "weekdays", default=[1, 2, 3, 4, 5])),
+    _condition("daylight", "Dzień lub noc", "Jest {light}", select("light", [[1, "dzień"], [0, "noc"]])),
+    _condition("sun", "Wschód i zachód", "Jest {relation} {event}, przesunięcie {offset} min",
+               select("relation", [[">=", "po"], ["<", "przed"]]),
+               select("event", [["sunset", "zachodzie słońca"], ["sunrise", "wschodzie słońca"]]),
+               number("offset", 0, -720, 720)),
+    _condition("weather", "Pogoda", "Pogoda: {metric} {op} {value}", select("metric", WEATHER_METRICS),
+               select("op", COMPARISONS), number("value", 22, -1000, 2000, integer=False)),
+    _condition("rain", "Deszcz", "Na zewnątrz {raining}", select("raining", [[1, "pada"], [0, "nie pada"]])),
+    _condition("temperature", "Temperatura sekcji", "Temperatura {device} {op} {value} °C",
+               device("heating"), select("op", COMPARISONS), number("value", 21, -50, 100, integer=False)),
+    _condition("room_temperature", "Temperatura pokoju", "Temperatura w {place} {op} {value} °C",
+               _field("place", "place"), select("op", COMPARISONS), number("value", 21, -50, 100, integer=False)),
+    _condition("output_state", "Stan wyjścia", "{device} jest {state}", device("output"), select("state", ON_OFF)),
+    _condition("dimmer_level", "Poziom ściemniacza", "{device} {op} {value} %",
+               device("dimmer", "rgb"), select("op", COMPARISONS), number("value", 0, 0, 100)),
+    _condition("roller_state", "Stan rolety", "{device} {state}", device("roller"),
+               select("state", [[4, "jest na górze"], [5, "jest na dole"], [2, "jedzie w górę"],
+                                [3, "jedzie w dół"], [1, "stoi zatrzymana"]])),
+    _condition("input_state", "Stan wejścia", "{device}: {state}", device("input"),
+               select("state", [[1, "krótkie kliknięcie"], [2, "długie kliknięcie"], [0, "brak sygnału"]])),
+    _condition("heat_state", "Stan grzania", "Grzanie {device} jest {state}", device("heating"),
+               select("state", ON_OFF)),
+    _condition("recuperator_gear", "Bieg rekuperatora", "Bieg {device} {op} {value}", device("recuperator"),
+               select("op", COMPARISONS), number("value", 1, 0, 4)),
+    _condition("variable_is", "Zmienna", "Zmienna {variable} {op} {value}", variable(),
+               select("op", COMPARISONS, "=="), _value),
+    _condition("counter", "Licznik impulsów", "{device} {op} {value}", device("counter"),
+               select("op", COMPARISONS), _value),
+    _condition("modbus", "Odczyt Modbus", "{device} {op} {value}", device("modbus"),
+               select("op", COMPARISONS, "=="), _value),
+
+    _action("output_on", "Urządzenia", "Włącz", "Włącz {device}", device("output")),
+    _action("output_off", "Urządzenia", "Wyłącz", "Wyłącz {device}", device("output")),
+    _action("output_toggle", "Urządzenia", "Przełącz", "Przełącz {device}", device("output")),
+    _action("output_for", "Urządzenia", "Włącz na czas", "Włącz {device} na {seconds} s",
+            device("output"), number("seconds", 60, 1, 86400)),
+    _action("dimmer_set", "Urządzenia", "Ustaw ściemniacz", "Ustaw {device} na {value} % w {fade} s",
+            device("dimmer"), number("value", 50, 0, 100), number("fade", 1, 0, 600, integer=False)),
+    _action("dimmer_for", "Urządzenia", "Ściemniacz na czas",
+            "Ustaw {device} na {value} % w {fade} s, zgaś po {hold} s", device("dimmer"),
+            number("value", 70, 1, 100), number("fade", 1, 0, 600, integer=False),
+            number("hold", 120, 1, 86400)),
+    _action("dimmer_toggle", "Urządzenia", "Przełącz ściemniacz", "Przełącz {device} ({value} %) w {fade} s",
+            device("dimmer"), number("value", 100, 1, 100), number("fade", 1, 0, 600, integer=False)),
+    _action("rgb_set", "Urządzenia", "Kolor RGB", "Ustaw kolor {device} na {color} w {fade} s",
+            device("rgb"), _field("color", "color", default="#ff9933"),
+            number("fade", 1, 0, 600, integer=False)),
+    _action("rgb_wave", "Urządzenia", "Fala RGB", "Uruchom lub zatrzymaj falę {device}, krok {period} s",
+            device("rgb"), number("period", 1.5, 0.76, 60, integer=False)),
+    _action("roller_up", "Urządzenia", "Podnieś roletę", "Podnieś {device}", device("roller")),
+    _action("roller_down", "Urządzenia", "Opuść roletę", "Opuść {device}", device("roller")),
+    _action("roller_stop", "Urządzenia", "Zatrzymaj roletę", "Zatrzymaj {device}", device("roller")),
+    _action("heat_profile", "Urządzenia", "Profil ogrzewania", "Ustaw {device} na profil {profile}",
+            device("heating"), select("profile", [[0, "wyłączone"], [1, "eco"], [2, "komfort"], [3, "max"]], 2)),
+    _action("recuperator_set", "Urządzenia", "Bieg rekuperatora", "Ustaw {device} na bieg {gear}",
+            device("recuperator"), number("gear", 2, 0, 4)),
+    _action("recuperator_stop", "Urządzenia", "Zatrzymaj rekuperator", "Zatrzymaj {device}",
+            device("recuperator")),
+    _action("climate_on", "Urządzenia", "Włącz klimę", "Włącz {device}", device("climate")),
+    _action("climate_off", "Urządzenia", "Wyłącz klimę", "Wyłącz {device}", device("climate")),
+    _action("water_on", "Urządzenia", "Podlewaj", "Podlewaj {device} przez {minutes} min",
+            device("watering"), number("minutes", 10, 1, 255)),
+    _action("water_off", "Urządzenia", "Zatrzymaj podlewanie", "Zatrzymaj {device}", device("watering")),
+    _action("water_block", "Urządzenia", "Zablokuj podlewanie", "Zablokuj podlewanie na {hours} h",
+            number("hours", 24, 1, 720)),
+
+    _action("group_lights", "Grupy", "Grupa świateł",
+            "Ustaw grupę {groups} na {value} %, piętra: {floors}, pokoje: {rooms}",
+            multi("groups", LIGHT_GROUPS, [1]), number("value", 0, 0, 100), _floors, _rooms),
+    _action("group_rollers", "Grupy", "Grupa rolet",
+            "{move} grupę {groups}, piętra: {floors}, pokoje: {rooms}, strony świata: {directions}",
+            select("move", [["up", "Podnieś"], ["down", "Opuść"], ["stop", "Zatrzymaj"]], "down"),
+            multi("groups", ROLLER_GROUPS, [1]), _floors, _rooms, multi("directions", DIRECTIONS)),
+
+    _action("notify", "Inne", "Powiadomienie", "Wyślij {device}", device("notification")),
+    _action("notify_text", "Inne", "Powiadomienie z treścią", "Wyślij {device}: {title} / {message} {time}",
+            device("notification"), text("title", placeholder="tytuł"), text("message", placeholder="treść"),
+            flag("time", "dopisz godzinę")),
+    _action("sonos", "Inne", "Sonos", "{command} w {device}", select("command", SONOS_COMMANDS), device("sonos")),
+    _action("sonos_volume", "Inne", "Głośność Sonos", "Ustaw głośność {device} na {value} %",
+            device("sonos"), number("value", 20, 0, 100)),
+    _action("sonos_say", "Inne", "Powiedz w Sonos",
+            "Powiedz w {device}: {message}, język {language}, głośność {volume} {restore}",
+            device("sonos"), text("message", placeholder="co powiedzieć"), text("language", "pl"),
+            number("volume", 0, 0, 100), flag("restore", "potem przywróć odtwarzanie")),
+    _action("udp", "Inne", "Wyślij UDP", "UDP do {host}:{port} dane {data} {crlf}",
+            text("host", placeholder="192.168.1.50"), number("port", 7777, 1, 65535),
+            text("data", placeholder="treść"), flag("crlf", "zakończ CR LF")),
+    _action("tcp", "Inne", "Wyślij TCP", "TCP do {host}:{port} dane {data} {crlf}",
+            text("host", placeholder="192.168.1.50"), number("port", 23, 1, 65535),
+            text("data", placeholder="treść"), flag("crlf", "zakończ CR LF")),
+    _action("modbus_write", "Inne", "Zapis Modbus", "Zapisz do {device} wartość {value}",
+            device("modbus"), _value),
+    _action("variable_set", "Inne", "Ustaw zmienną", "{operation} {variable} {value}",
+            select("operation", [["set", "Ustaw zmienną"], ["add", "Zwiększ zmienną o"]]), variable(), _value),
+    _action("custom", "Inne", "Własny kod", "Własny kod JavaScript {code}",
+            _field("code", "code", default="")),
+]
+
+TILES_BY_KIND = {tile["kind"]: tile for tile in TILES}
+
+
+def _user_field(param):
+    # The prefix keeps user names away from "device" and "slot", which have a meaning.
+    name = "p_" + param["name"]
+    if param["type"] == "device":
+        return device(param.get("deviceType", "output"), name=name)
+    if param["type"] == "number":
+        return number(name, 0, -1000000000, 1000000000, integer=False)
+    if param["type"] == "variable":
+        return _field(name, "variable")
+    return text(name)
+
+
+def user_tile(definition):
+    """The catalog entry of a block the user wrote."""
+    fields = [_user_field(param) for param in definition["params"]]
+    words = [definition["name"]]
+    words += [f"{param.get('label') or param['name']} {{p_{param['name']}}}" for param in definition["params"]]
+    category = definition["category"]
+    return _tile(USER_PREFIX + definition["id"], "Własne", category, definition["name"], ", ".join(words), fields)
+
+
+def tiles_for(home):
+    """Built-in tiles plus the blocks of this home, by kind."""
+    own = [user_tile(definition) for definition in home.get("customTiles", [])]
+    return {**TILES_BY_KIND, **{tile["kind"]: tile for tile in own}}
+
+# Tiles that keep their own persistent variable slot.
+SLOT_KINDS = ("once_per_day", "throttle")
+
+
+def _template_tile(tile_id, kind, params=None, **containers):
+    defaults = {f["name"]: f.get("default", "") for f in TILES_BY_KIND[kind]["fields"]}
+    return {"id": tile_id, "kind": kind, "params": {**defaults, **(params or {})}, **containers}
+
+
+TEMPLATES = [
+    {"name": "Upał", "runNote": "Timer co 15 minut", "tiles": [
+        _template_tile("t1", "if", conditions=[
+            _template_tile("t2", "weekdays"),
+            _template_tile("t3", "hours"),
+        ], then=[
+            _template_tile("t4", "if", conditions=[_template_tile("t5", "weather")],
+                           then=[_template_tile("t6", "roller_down"), _template_tile("t7", "output_on")],
+                           **{"else": [_template_tile("t8", "roller_up")]}),
+        ], **{"else": []}),
+    ]},
+    {"name": "Wyjście z domu", "runNote": "Przycisk przy drzwiach", "tiles": [
+        _template_tile("t1", "group_lights", {"groups": [1, 5]}),
+        _template_tile("t2", "group_rollers"),
+        _template_tile("t3", "notify"),
+    ]},
+    {"name": "Światło z czujnika ruchu", "runNote": "Wejście z czujnikiem ruchu", "tiles": [
+        _template_tile("t1", "if", conditions=[_template_tile("t2", "daylight", {"light": 0})],
+                       then=[_template_tile("t3", "dimmer_for")], **{"else": []}),
+    ]},
+    {"name": "Rolety po zachodzie", "runNote": "Timer co 5 minut", "tiles": [
+        _template_tile("t1", "if", conditions=[_template_tile("t2", "sun")], then=[
+            _template_tile("t3", "once_per_day", then=[_template_tile("t4", "group_rollers")]),
+        ], **{"else": []}),
+    ]},
+]
