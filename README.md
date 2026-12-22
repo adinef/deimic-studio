@@ -23,6 +23,18 @@ Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1
 5. **Zapisz do plików** tworzy `Nazwa.js`, `Nazwa.bez-etykiet.js` i `Nazwa.min.js` w wybranym
    katalogu, a bez wyboru w `scripts/` obok aplikacji.
 
+## Na telefonie
+
+Na wąskim ekranie (do 1000 px) kafelki, skrypt i JavaScript są osobnymi panelami, przełączanymi na dole.
+Dotknij pustego miejsca w skrypcie, żeby dodać tam kafelek. Zaznaczony kafelek przesuwają strzałki, także
+do środka bloków i na zewnątrz. Mniej używane przyciski są pod „⋯”.
+
+„Udostępnij” wysyła kod wybranego wariantu przez systemową listę aplikacji (Messenger, WhatsApp, e-mail…).
+Przeglądarka daje ją tylko przez https. Bez tego otwiera się okno z kopiowaniem, plikiem, WhatsAppem
+i e-mailem.
+
+Dane są w pamięci przeglądarki, więc telefon i komputer mają osobne. Przenosi je „Eksportuj” i „Importuj”.
+
 ## Rolety otwarte częściowo
 
 Deimic nie ma polecenia „otwórz na 50 %”: zna tylko górę, dół i stop. Kafelek „Otwórz częściowo”

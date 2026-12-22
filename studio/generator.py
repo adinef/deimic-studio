@@ -609,21 +609,33 @@ class _Script:
     def tile_if(self, tile, broken, first=None):
         """Skips the whole tile, "else" included, when any reading fails.
 
+        When any one condition is enough, a failed reading only rules out its own condition, but
+        "else" still needs all of them: without a reading nobody knows that nothing holds.
+
         first: a statement to put before the tiles that run when the conditions hold.
         """
         tile_id = tile.get("id")
         self.reads = []
-        expressions = [self.condition(c) for c in tile["conditions"]]
+        expressions, own_reads = [], []
+        for condition in tile["conditions"]:
+            before = len(self.reads)
+            expressions.append(self.condition(condition))
+            own_reads.append(self.reads[before:])
         joiner = " && " if tile["params"]["match"] == "all" else " || "
         if len(expressions) > 1:
             expressions = [f"({e})" if "&&" in e or "||" in e or "?" in e else e for e in expressions]
         reads, self.reads = self.reads, []
 
+        def valid(some):
+            return " && ".join(f"{variable} != {error}" for variable, _, error in some)
+
+        apart = bool(reads) and len(expressions) > 1 and tile["params"]["match"] == "any"
+        if apart:
+            expressions = [f"({valid(own)} && {e})" if own else e for e, own in zip(expressions, own_reads)]
         for variable, call, _ in reads:
             self.add(f"var {variable} = {call};", tile_id)
-        if reads:
-            guard = " && ".join(f"{variable} != {error}" for variable, _, error in reads)
-            self.add(f"if ({guard}) {{", tile_id)
+        if reads and not apart:
+            self.add(f"if ({valid(reads)}) {{", tile_id)
             self.depth += 1
         self.add(f"if ({joiner.join(expressions)}) {{", tile_id)
         if first:
@@ -633,9 +645,15 @@ class _Script:
             self.add("} else {", tile_id)
             if self.comments == "full":
                 self.add("  // W przeciwnym razie", tile_id)
+            if apart:
+                self.depth += 1
+                self.add(f"if ({valid(reads)}) {{", tile_id)
             self.nested(tile.get("else"), broken)
+            if apart:
+                self.add("}", tile_id)
+                self.depth -= 1
         self.add("}", tile_id)
-        if reads:
+        if reads and not apart:
             self.depth -= 1
             self.add("}", tile_id)
 

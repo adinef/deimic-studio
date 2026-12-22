@@ -172,6 +172,24 @@ try {
   out.freed = saved().devices[1].placeId;
   one(".tab", "Skrypty").click();
 
+  // the choice between all and any works from the second condition on
+  const joined = async (count, match) => {
+    const next = saved();
+    next.scripts = [{ id: "j", name: "Warunki", runNote: "", tiles: [{ id: "i", kind: "if", params: { match },
+      conditions: [{ id: "c1", kind: "daylight", params: { light: 1 } }, { id: "c2", kind: "weekdays", params: { days: [1] } }].slice(0, count),
+      then: [{ id: "o", kind: "output_on", params: { device: "d0" } }], else: [] }] }];
+    localStorage.setItem("deimic-studio", JSON.stringify(next));
+    frame.src = `app-under-test?${count}${match}`;
+    await until(() => one(".pill.on", "Warunki") && one(".code .line", "set_output_on") && frame.contentWindow.location.search === `?${count}${match}`);
+  };
+  await joined(1, "all");
+  out.single = one(".module.logic select").disabled;
+  await joined(2, "all");
+  const line = () => one(".code .line", "if (").textContent;
+  out.joined = [one(".module.logic select").disabled, line().includes("&&")];
+  pick(one(".module.logic select"), "dowolny z warunków");
+  out.joined.push(Boolean(await until(() => line().includes("||"))), one(".branch.conditions h4").textContent.includes("LUB"));
+
   // the simulation over a period
   const day = saved();
   day.revision += 1;
@@ -200,6 +218,76 @@ try {
   one(".sim-player button", "Odtwórz").click();
   out.playing = await until(() => Number(one(".sim-slider input").value) > 3600000);
   out.banner = one("#banner").textContent;
+} catch (e) { out.crash = String(e.stack); }
+document.getElementById("out").textContent = JSON.stringify(out);
+</script>
+"""
+
+
+PHONE_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0].replace("width:1400px;height:900px", "width:390px;height:780px") + """
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const page = () => frame.contentDocument.documentElement.scrollWidth;
+  const seen = () => [".palette", ".rail", ".code"].filter((s) => one(s).getBoundingClientRect().width > 0);
+  const panel = (name) => one(".panel-tabs button", name).click();
+  const kinds = (tiles) => tiles.map((t) => (t.then ? [t.kind, kinds(t.conditions || []), kinds(t.then), kinds(t.else || [])] : t.kind));
+  const tree = () => kinds(saved().scripts[0].tiles);
+  const settled = async (test) => { await until(() => JSON.stringify(tree()) === JSON.stringify(test)); return true; };
+  await until(() => one(".code .line"));
+  out.widths = [page()];
+  out.panels = [seen()];
+  panel("JavaScript"); out.panels.push(seen()); out.widths.push(page());
+  panel("Kafelki"); out.panels.push(seen()); out.widths.push(page());
+
+  // tapping: a block, a condition, a tile in "else"
+  one(".stock", "Jeżeli").click();
+  out.panels.push(seen());
+  one(".branch.conditions .placeholder").click();
+  out.panels.push(seen());
+  one(".stock", "Dzień lub noc").click();
+  all(".module .placeholder").at(-1).click();
+  one(".stock", "Włącz").click();
+  await settled(["rollers_many", ["if", ["daylight"], [], ["output_on"]]]);
+  out.widths.push(page());
+
+  // the arrows walk through the whole script
+  const move = (title) => one(`.module.selected > .face .tool[aria-label="${title}"]`).click();
+  out.arrows = one(".module.selected > .face .tool.move").getBoundingClientRect().width > 0;
+  move("Przesuń w górę");
+  await settled(["rollers_many", ["if", ["daylight"], ["output_on"], []]]);
+  move("Przesuń w górę");
+  await settled(["rollers_many", "output_on", ["if", ["daylight"], [], []]]);
+  move("Przesuń w górę"); move("Przesuń w górę");
+  await settled(["output_on", "rollers_many", ["if", ["daylight"], [], []]]);
+  for (let i = 0; i < 9; i += 1) move("Przesuń w dół");
+  out.moved = await settled(["rollers_many", ["if", ["daylight"], [], []], "output_on"]);
+
+  // sharing
+  const shared = [];
+  const next = saved();
+  next.scripts[0].tiles = [{ id: "o", kind: "output_on", params: { device: "d0" } }];
+  localStorage.setItem("deimic-studio", JSON.stringify(next));
+  frame.contentWindow.location.reload();
+  await wait(200);
+  await until(() => one(".code .line", "set_output_on(41, 0);"));
+  const reloaded = frame.contentWindow.navigator;
+  Object.defineProperty(reloaded, "share", { value: async (data) => { shared.push(data); }, configurable: true });
+  one(".script-bar button", "Udostępnij").click();
+  await until(() => shared.length);
+  out.shared = [shared[0].title, shared[0].text.includes("set_output_on(41, 0);"), all(".dialog").length];
+  Object.defineProperty(reloaded, "share", { value: undefined, configurable: true });
+  one(".script-bar button", "Udostępnij").click();
+  await until(() => one(".dialog"));
+  out.ways = all(".share-ways > *").map((n) => n.textContent);
+  out.link = decodeURIComponent(one(".share-ways a").href).includes("set_output_on(41, 0);");
+  out.widths.push(page());
+  one(".dialog-actions button").click();
+
+  one(".tab", "Urządzenia").click(); out.widths.push(page());
+  one("button", "Edytuj").click(); out.widths.push(page());
+  one("button", "Anuluj").click();
+  one(".tab", "Symulacja").click();
+  await until(() => all(".sim-log li").length);
+  out.widths.push(page());
 } catch (e) { out.crash = String(e.stack); }
 document.getElementById("out").textContent = JSON.stringify(out);
 </script>
@@ -280,6 +368,14 @@ class BrowserStoreTests(HostedTestCase):
         self.assertNotIn("crash", out)
         return out
 
+    def test_phone(self):
+        out = self.run_page(PHONE_TEST)
+        self.assertEqual(out["widths"], [390] * 8)
+        self.assertEqual(out["panels"], [[".rail"], [".code"], [".palette"], [".rail"], [".palette"]])
+        self.assertEqual((out["arrows"], out["moved"]), (True, True))
+        self.assertEqual(out["shared"], ["Test", True, 0])
+        self.assertEqual((out["ways"], out["link"]), (["Kopiuj", "Pobierz plik", "WhatsApp", "E-mail"], True))
+
     def test_hundred_devices_stay_manageable(self):
         out = self.run_page(BIG_HOME_TEST)
         self.assertEqual(out["picked"], ["d1", "d13", "d25", "d37", "d49", "d61", "d73", "d85"])
@@ -293,6 +389,7 @@ class BrowserStoreTests(HostedTestCase):
         self.assertGreater(out["words"], 0)
         self.assertLess(out["words"], 100)
         self.assertEqual((out["moved"], out["freed"], out["banner"]), (12, "", ""))
+        self.assertEqual((out["single"], out["joined"]), (True, [False, True, True, True]))
         self.assertEqual(out["stages"], [["", "0%", True], ["rgb(127, 0, 0)", "50%", True], ["rgb(255, 0, 0)", "100%", True]])
         self.assertEqual((out["clock"], out["touched"], out["playing"]), ("20:01:00", True, True))
 

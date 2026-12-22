@@ -279,6 +279,21 @@ class ConditionTests(unittest.TestCase):
             "}",
         ]))
 
+    def test_failed_reading_rules_out_only_its_own_condition_when_any_is_enough(self):
+        code = code_of([when(tile("daylight", "c"), tile("weather", "d"), match="any",
+                             then=[tile("roller_down", "a", {"device": "rol"})],
+                             otherwise=[tile("roller_up", "b", {"device": "rol"})])])
+        self.assertEqual(code, "\n".join([
+            "var v1 = get_weather_temp();",
+            "if (get_light() == 1 || (v1 != -100 && v1 > 22)) {",
+            "  set_roller_down(11, 1);",
+            "} else {",
+            "  if (v1 != -100) {",
+            "    set_roller_up(11, 1);",
+            "  }",
+            "}",
+        ]))
+
     def test_compound_conditions_are_parenthesised(self):
         code = code_of([when(tile("weekdays", "c"), tile("hours", "d"), match="any")])
         self.assertIn("if ((get_wday() >= 1 && get_wday() <= 5) || (get_hr()", code)

@@ -21,6 +21,12 @@ let filter = "";
 let dragged = null; // { kind } from the palette or { id } of an existing tile
 let generateTimer = null;
 let generation = 0;
+// On a narrow screen one panel is shown at a time; the same width is in style.css.
+const PHONE = window.matchMedia("(max-width: 1000px)");
+const PANELS = [["tiles", "+ Kafelki"], ["script", "Skrypt"], ["code", "JavaScript"]];
+let panel = "script";
+let aim = null; // { owner, name }: the empty place that was tapped, waiting for a tile
+let barOpen = false;
 const histories = new Map(); // script id -> { undo: [], redo: [], key }
 const nodes = {};
 let codePanel = null;
@@ -114,7 +120,12 @@ function addByClick(kind) {
   remember();
   const tile = createTile(kind);
   const place = selected && findTile(selected);
-  if (spec(kind).category === "condition") {
+  const wanted = aim;
+  aim = null;
+  const wantedList = wanted && (wanted.owner ? findTile(wanted.owner)?.tile[wanted.name] : current.tiles);
+  if (wantedList && accepts(wanted.name, spec(kind).category)) {
+    insert(wantedList, wantedList.length, tile);
+  } else if (spec(kind).category === "condition") {
     let target = place;
     while (target && !target.tile.conditions) target = target.parent && findTile(target.parent.id);
     if (target) {
@@ -133,7 +144,34 @@ function addByClick(kind) {
   } else {
     insert(current.tiles, current.tiles.length, tile);
   }
+  if (PHONE.matches) showPanel("script");
   commit(tile.id);
+  if (PHONE.matches) nodes.rail.querySelector(`[data-tile="${tile.id}"]`)?.scrollIntoView({ block: "center" });
+}
+
+// Dragging needs a mouse. The arrows go through every place the tile may be in, in reading order,
+// so they also move it into and out of blocks.
+function moveTile(id, step) {
+  const from = findTile(id);
+  const { category } = spec(from.tile.kind);
+  const places = [];
+  const visit = (list, name) => {
+    for (let i = 0; i <= list.length; i += 1) {
+      const same = list === from.list && i === from.index + 1; // right behind itself: nothing would change
+      if (accepts(name, category) && !same) places.push({ list, index: i });
+      if (list[i] && list[i] !== from.tile) {
+        for (const key of ["conditions", "then", "else"]) if (list[i][key]) visit(list[i][key], key);
+      }
+    }
+  };
+  visit(script().tiles, "root");
+  const next = places[places.findIndex((p) => p.list === from.list && p.index === from.index) + step];
+  if (!next) return;
+  remember();
+  from.list.splice(from.index, 1);
+  insert(next.list, next.list === from.list && from.index < next.index ? next.index - 1 : next.index, from.tile);
+  commit(id);
+  nodes.rail.querySelector(`[data-tile="${id}"]`)?.scrollIntoView({ block: "nearest" });
 }
 
 function drop(listOwner, listName, index) {
@@ -246,6 +284,11 @@ function fieldControl(tile, field) {
     case "weekdays":
       return chips(tile, field.name, WEEKDAYS);
     case "select":
+      // With one condition "all" and "any" mean the same, so the choice waits for the second one.
+      if (field.name === "match" && tile.conditions?.length < 2) {
+        return selectBox(field.options, value, () => {}, { ...common, disabled: true,
+          title: "Wybór ma znaczenie od dwóch warunków. Dodaj drugi, aby go odblokować." });
+      }
       return selectBox(field.options, value, (picked) => setParam(tile, field.name, picked, true), common);
     case "number":
       return el("input", {
@@ -283,9 +326,14 @@ function sentence(tile, definition) {
   });
 }
 
+function conditionsTitle(tile) {
+  if (tile.conditions.length < 2) return "warunki";
+  return tile.params.match === "any" ? "warunki: wystarczy jeden z nich (LUB)" : "warunki: muszą być spełnione wszystkie (ORAZ)";
+}
+
 function tileNode(tile) {
   const definition = spec(tile.kind);
-  const tool = (label, title, action) => el("button", { class: "tool", title, onclick: action }, label);
+  const tool = (label, title, action, kind = "") => el("button", { class: `tool ${kind}`, title, "aria-label": title, onclick: action }, label);
   const node = el("div", {
     class: `module ${definition.category}${selected === tile.id ? " selected" : ""}`,
     "data-tile": tile.id,
@@ -313,13 +361,15 @@ function tileNode(tile) {
     }),
     el("div", { class: "sentence" }, sentence(tile, definition)),
     el("div", { class: "tools" },
+      tool("↑", "Przesuń w górę", () => moveTile(tile.id, -1), "move"),
+      tool("↓", "Przesuń w dół", () => moveTile(tile.id, 1), "move"),
       tool("⧉", "Duplikuj", () => duplicate(tile.id)),
       tool("✕", "Usuń", () => removeTile(tile.id)))),
   definition.hint ? el("p", { class: "hint tile-hint" }, definition.hint) : "",
   el("div", { class: "messages" }));
 
   if (definition.containers.includes("conditions")) {
-    node.append(el("div", { class: "branch conditions" }, el("h4", {}, "warunki"),
+    node.append(el("div", { class: "branch conditions" }, el("h4", {}, conditionsTitle(tile)),
       listNode(tile, "conditions", "Przeciągnij tu warunek")));
   }
   if (definition.containers.includes("then")) {
@@ -372,7 +422,16 @@ function listNode(owner, name, placeholder) {
       event.stopPropagation();
       drop(owner, name, indexAt(event.currentTarget, event.clientY).index);
     },
-  }, tiles.length ? tiles.map(tileNode) : el("p", { class: "placeholder" }, placeholder));
+  }, tiles.length ? tiles.map(tileNode) : el("p", {
+    class: "placeholder",
+    onclick: (event) => {
+      if (!PHONE.matches) return;
+      event.stopPropagation();
+      selected = owner?.id ?? null;
+      aim = { owner: selected, name };
+      showPanel("tiles");
+    },
+  }, PHONE.matches ? `Dotknij, aby dodać ${name === "conditions" ? "warunek" : "kafelek"}` : placeholder));
 }
 
 function markSelected() {
@@ -543,16 +602,24 @@ function togglePanel(key) {
 }
 
 function layout() {
-  nodes.workbench.classList.toggle("no-code", prefs.codeHidden);
-  nodes.code.hidden = prefs.codeHidden;
-  nodes.codeBar.hidden = prefs.codeHidden;
-  nodes.codeTab.hidden = !prefs.codeHidden;
+  const hidden = prefs.codeHidden && !PHONE.matches;
+  nodes.workbench.classList.toggle("no-code", hidden);
+  nodes.code.hidden = hidden;
+  nodes.codeBar.hidden = hidden;
+  nodes.codeTab.hidden = !hidden;
+  nodes.workbench.dataset.panel = panel;
+  for (const tab of nodes.panels.children) tab.classList.toggle("on", tab.dataset.panel === panel);
+}
+
+function showPanel(name) {
+  panel = name;
+  layout();
 }
 
 function scriptBar() {
   const current = script();
   const templates = [["", "Z szablonu…"], ...app.catalog.templates.map((t, i) => [i, t.name])];
-  return el("div", { class: "script-bar" },
+  const bar = el("div", { class: `script-bar${barOpen ? " open" : ""}` },
     el("div", { class: "script-list" }, app.home.scripts.map((s) => el("button", {
       class: s.id === scriptId ? "pill on" : "pill",
       onclick: () => { scriptId = s.id; selected = null; app.render(); },
@@ -560,7 +627,7 @@ function scriptBar() {
     el("button", { class: "button", onclick: () => addScript(`Skrypt ${app.home.scripts.length + 1}`) }, "Nowy skrypt"),
     selectBox(templates, "", (index) => {
       if (index !== "") addScript(app.catalog.templates[index].name, app.catalog.templates[index]);
-    }),
+    }, { class: current ? "more" : "" }),
     current ? [
       el("input", {
         type: "text", class: "name", value: current.name, placeholder: "nazwa skryptu",
@@ -568,13 +635,14 @@ function scriptBar() {
         onchange: () => app.render(),
       }),
       el("input", {
-        type: "text", class: "note", value: current.runNote, placeholder: "kiedy uruchamiać (notatka dla Ciebie)",
+        type: "text", class: "note more", value: current.runNote, placeholder: "kiedy uruchamiać (notatka dla Ciebie)",
         oninput: (e) => { current.runNote = e.target.value; app.changed(); },
       }),
+      el("button", { class: "button", title: "Wyślij kod skryptu do innej aplikacji", onclick: () => codePanel.share() }, "Udostępnij"),
       el("button", { class: "button quiet", title: "Ctrl+Z", onclick: () => travel("undo", "redo") }, "Cofnij"),
-      el("button", { class: "button quiet", title: "Ctrl+Y", onclick: () => travel("redo", "undo") }, "Ponów"),
+      el("button", { class: "button quiet more", title: "Ctrl+Y", onclick: () => travel("redo", "undo") }, "Ponów"),
       el("button", {
-        class: "button quiet",
+        class: "button quiet more",
         onclick: () => confirmDialog("Usunąć skrypt?", `„${current.name}” zniknie razem z kafelkami.`, "Usuń skrypt", () => {
           app.home.scripts = app.home.scripts.filter((s) => s !== current);
           histories.delete(current.id);
@@ -583,7 +651,12 @@ function scriptBar() {
           app.render();
         }),
       }, "Usuń skrypt"),
+      el("button", {
+        class: "button quiet phone-only", title: "Więcej", "aria-label": "Więcej",
+        onclick: () => { barOpen = !barOpen; bar.classList.toggle("open", barOpen); },
+      }, "⋯"),
     ] : null);
+  return bar;
 }
 
 export function renderEditor(root, application) {
@@ -623,7 +696,10 @@ export function renderEditor(root, application) {
     el("button", { class: "side-open", title: "Pokaż podgląd JavaScript", onclick: () => togglePanel("codeHidden") },
       "◂ Pokaż JavaScript"));
   nodes.workbench.append(palette, paletteBar, nodes.rail, nodes.codeBar, nodes.code, nodes.codeTab);
-  root.replaceChildren(scriptBar(), nodes.workbench);
+  nodes.panels = el("nav", { class: "panel-tabs phone-only" }, PANELS.map(([name, label]) => el("button", {
+    "data-panel": name, onclick: () => { aim = null; showPanel(name); },
+  }, label)));
+  root.replaceChildren(scriptBar(), nodes.workbench, nodes.panels);
   layout();
   renderPalette();
   renderRail();
@@ -637,6 +713,8 @@ document.addEventListener("keydown", (event) => {
   if (key === "z") { event.preventDefault(); travel("undo", "redo"); }
   if (key === "y") { event.preventDefault(); travel("redo", "undo"); }
 });
+
+PHONE.addEventListener("change", () => { if (app?.view === "scripts" && script()) app.render(); });
 
 document.addEventListener("dragend", () => {
   dragged = null;

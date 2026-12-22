@@ -224,7 +224,12 @@ function paint() {
     line.classList.toggle("future", future);
     if (!future) current = line;
   }
-  if (playing && current) current.scrollIntoView({ block: "nearest" });
+  if (playing && current) { // moves the list only, never the whole page
+    const list = nodes.log.getBoundingClientRect();
+    const line = current.getBoundingClientRect();
+    if (line.bottom > list.bottom) nodes.log.scrollTop += line.bottom - list.bottom;
+    else if (line.top < list.top) nodes.log.scrollTop += line.top - list.top;
+  }
 }
 
 // ---- playing

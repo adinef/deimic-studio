@@ -1,6 +1,7 @@
 // The code side of the editor: three variants, their lengths, copying and saving to files.
 import * as api from "./api.js";
-import { el, selectBox } from "./ui.js";
+import { shareScript } from "./share.js";
+import { copyText, dialog, el, selectBox } from "./ui.js";
 
 const VARIANTS = [["full", "z etykietami"], ["plain", "bez etykiet"], ["min", "zminifikowany"]];
 const SHORT = { full: "opis", plain: "bez", min: "min" }; // captions under the icons of the narrow strip
@@ -110,12 +111,15 @@ export function createCodePanel(getApp, lightTile, regenerate, hide) {
   }
 
   async function copyTo(key, show) {
-    try {
-      await navigator.clipboard.writeText(result.variants[key].code);
-      show(true);
-    } catch {
-      show(false);
-    }
+    show(await copyText(result.variants[key].code));
+  }
+
+  // The variant on the screen, or the first one that fits.
+  function share() {
+    if (!result) return;
+    const key = [view, ...VARIANTS.map(([name]) => name)].find((name) => !obstacle(name));
+    if (key) shareScript(script.name || "Skrypt", result.variants[key].code);
+    else dialog("Nie można udostępnić", el("p", {}, `${obstacle("min")}.`), [{ label: "Zamknij", run: () => true }]);
   }
 
   function drawStrip() {
@@ -169,7 +173,7 @@ export function createCodePanel(getApp, lightTile, regenerate, hide) {
         el("h3", {}, "JavaScript"),
         el("span", { class: left < 0 ? "meter over" : "meter" },
           left < 0 ? `${current.length} / ${limit}, o ${-left} za dużo` : `${current.length} / ${limit}, zostało ${left}`),
-        el("button", { class: "button", title: "Schowaj podgląd JavaScript", onclick: hide }, "Ukryj ▸")),
+        el("button", { class: "button hide-code", title: "Schowaj podgląd JavaScript", onclick: hide }, "Ukryj ▸")),
       el("div", { class: left < 0 ? "bar over" : "bar" },
         el("i", { style: `width:${Math.min(100, (current.length / limit) * 100)}%` })),
       el("pre", { class: view === "min" ? "wrap" : "" }, lines.map((text, index) => el("div", {
@@ -195,6 +199,7 @@ export function createCodePanel(getApp, lightTile, regenerate, hide) {
   return {
     node,
     strip,
+    share,
     clear() {
       script = null;
       result = null;

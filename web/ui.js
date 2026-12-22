@@ -49,6 +49,22 @@ export const confirmDialog = (title, message, label, run) => dialog(title, el("p
   { label, primary: true, run },
 ]);
 
+// The clipboard API exists only on https and localhost; the old way works everywhere.
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = el("textarea", { class: "off-screen", readonly: true });
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    const done = document.execCommand("copy");
+    area.remove();
+    return done;
+  }
+}
+
 export function download(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const link = el("a", { href: url, download: name });
