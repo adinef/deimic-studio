@@ -27,6 +27,8 @@ function showStatus(text, kind = "") {
   status.className = `save-state ${kind}`;
 }
 
+const showSaved = () => showStatus(app.catalog.hosted ? "Zapisano w tej przeglądarce" : "Zapisano", "ok");
+
 export function showBanner(message) {
   banner.textContent = message;
   banner.hidden = !message;
@@ -49,7 +51,7 @@ async function save() {
     ({ revision } = await api.saveHome({ ...app.home, revision }));
     saved = version;
     showBanner("");
-    if (dirty === saved) showStatus("Zapisano", "ok");
+    if (dirty === saved) showSaved();
   } catch (error) {
     stuck = error.status === 409;
     showStatus("Nie zapisano", "bad");
@@ -78,7 +80,12 @@ const importFile = document.getElementById("import-file");
 const tell = (title, message) => dialog(title, el("p", {}, message), [{ label: "Rozumiem", primary: true, run: () => true }]);
 
 document.getElementById("export").addEventListener("click", async () => {
-  if (await flush()) location.assign("/api/export");
+  if (!await flush()) return;
+  try {
+    await api.exportHome();
+  } catch (error) {
+    tell("Nie wyeksportowano", error.message);
+  }
 });
 document.getElementById("import").addEventListener("click", () => importFile.click());
 importFile.addEventListener("change", async () => {
@@ -93,7 +100,9 @@ importFile.addEventListener("change", async () => {
     return;
   }
   confirmDialog("Zastąpić wszystko?",
-    `Urządzenia, skrypty, bloki i ustawienia zostaną zastąpione zawartością „${file.name}”. Obecna baza trafi do kopii dom.db.bak.`,
+    `Urządzenia, skrypty, bloki i ustawienia zostaną zastąpione zawartością „${file.name}”. ${app.catalog?.hosted
+      ? "Obecne dane przepadną, więc jeśli są potrzebne, najpierw je wyeksportuj."
+      : "Obecna baza trafi do kopii dom.db.bak."}`,
     "Importuj", async () => {
       if (!await flush()) return true;
       try {
@@ -131,7 +140,8 @@ window.addEventListener("beforeunload", (event) => {
 
 async function start() {
   try {
-    [app.catalog, app.home] = await Promise.all([api.loadCatalog(), api.loadHome()]);
+    app.catalog = await api.loadCatalog();
+    app.home = await api.loadHome();
     // Page files are read from disk on every request, the server code only when it starts.
     if (!Array.isArray(app.home.customTiles)) {
       showBanner("Studio działa jeszcze w starej wersji. Zamknij jego okno (Ctrl+C), uruchom start.bat i odśwież stronę. Dane są bezpieczne.");
@@ -139,7 +149,7 @@ async function start() {
     }
     revision = app.home.revision;
     render();
-    showStatus("Zapisano", "ok");
+    showSaved();
   } catch (error) {
     showBanner(`Nie udało się wczytać danych: ${error.message}`);
   }

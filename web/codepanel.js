@@ -52,7 +52,7 @@ export function createCodePanel(getApp, lightTile) {
       const saved = await api.saveScript(script, app.home);
       const tooLong = saved.files.filter((f) => !f.fits).map((f) => f.name);
       savedNote = el("p", { class: "saved" },
-        `Zapisano w ${saved.folder}: ${saved.files.map((f) => f.name).join(", ")}.`,
+        `${saved.folder ? `Zapisano w ${saved.folder}` : "Pobrano"}: ${saved.files.map((f) => f.name).join(", ")}.`,
         tooLong.length ? ` Za długie dla Deimica: ${tooLong.join(", ")}.` : "");
     } catch (error) {
       savedNote = el("p", { class: "problem" }, `Nie zapisano: ${error.message}`);
@@ -132,9 +132,9 @@ export function createCodePanel(getApp, lightTile) {
         ? el("p", { class: "problem" }, `Do poprawienia: ${errors.length}. Kopiowanie i zapis są zablokowane.`)
         : null,
       el("div", { class: "variants" }, table),
-      folderRow(),
+      getApp().catalog.hosted ? null : folderRow(),
       el("button", { class: "button primary", disabled: blocked, onclick: (e) => saveFiles(e.target) },
-        "Zapisz do plików"),
+        getApp().catalog.hosted ? "Pobierz pliki" : "Zapisz do plików"),
       savedNote,
     ];
     node.replaceChildren(...parts.flat().filter(Boolean));

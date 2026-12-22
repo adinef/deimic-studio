@@ -39,20 +39,27 @@ def file_stem(script, scripts):
     return f"{stem}-{clean(script['id'])}" if len(twins) > 1 else stem
 
 
-def save_script(script, home, root):
-    """Writes the three variants. Raises ValueError when the tiles have errors."""
+def script_files(script, home):
+    """The three variants as named files. Raises ValueError when the tiles have errors."""
     result = generate(script, home)
     if any(p["level"] == "error" for p in result["problems"]):
         raise ValueError("Najpierw popraw błędy w kafelkach")
-    folder = folder_for(home, root)
-    folder.mkdir(parents=True, exist_ok=True)
     stem = file_stem(script, home.get("scripts", []))
     files = []
     for variant, suffix in SUFFIXES.items():
         data = result["variants"][variant]
-        path = folder / (stem + suffix)
-        path.write_text(data["code"], encoding="utf-8", newline="\n")
-        files.append({"name": path.name, "length": data["length"], "fits": data["length"] <= result["limit"]})
+        files.append({"name": stem + suffix, "code": data["code"], "length": data["length"],
+                      "fits": data["length"] <= result["limit"]})
+    return files
+
+
+def save_script(script, home, root):
+    """Writes the three variants to the chosen folder."""
+    files = script_files(script, home)
+    folder = folder_for(home, root)
+    folder.mkdir(parents=True, exist_ok=True)
+    for file in files:
+        (folder / file["name"]).write_text(file.pop("code"), encoding="utf-8", newline="\n")
     return {"folder": str(folder), "files": files}
 
 

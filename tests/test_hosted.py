@@ -1,0 +1,152 @@
+"""The public version: the server keeps nothing, the browser keeps everything."""
+import html
+import http.client
+import json
+import re
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from test_core import ROOT, sample_home
+from test_simulator import EDGE
+
+from studio.server import HostedHandler, create_hosted_server
+
+# Runs in the page: the real api.js against the real server and the real localStorage.
+BROWSER_TEST = """
+<!doctype html><meta charset="utf-8"><pre id="out"></pre><script type="module">
+import * as api from "./api.js";
+const out = {};
+const failure = (promise) => promise.then(() => null, (e) => [e.status ?? null, e.message]);
+const names = [];
+HTMLAnchorElement.prototype.click = function () { names.push(this.download); };
+try {
+  const home = HOME;
+  localStorage.clear();
+  await api.loadCatalog();
+  const empty = await api.loadHome();
+  out.empty = [empty.revision, empty.devices.length, empty.settings.slotBase];
+  out.first = await api.saveHome({ ...home, revision: 0 });
+  out.loaded = (await api.loadHome()).devices.length;
+  out.conflict = await failure(api.saveHome({ ...home, revision: 0 }));
+  out.invalid = await failure(api.saveHome({ ...home, revision: 1, devices: [{}] }));
+  out.badImport = await failure(api.importHome({ version: 9 }));
+  out.afterFailures = (await api.loadHome()).revision;
+  const realFetch = window.fetch;
+  window.fetch = () => Promise.reject(new TypeError("offline"));
+  out.offline = await api.saveHome({ ...home, revision: 1 });
+  window.fetch = realFetch;
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+  out.full = await failure(api.saveHome({ ...home, revision: 2 }));
+  Storage.prototype.setItem = setItem;
+  await api.exportHome();
+  await api.saveScript({ id: "s", name: "Test", tiles: [{ id: "t", kind: "stop", params: {} }] }, home);
+  out.names = names;
+  localStorage.setItem("deimic-studio", "{broken");
+  out.damaged = await failure(api.loadHome());
+  out.recovered = await api.importHome(home);
+  const frame = document.createElement("iframe");
+  frame.src = "app-under-test";
+  document.body.append(frame);
+  for (let i = 0; i < 100 && !out.status; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    out.status = frame.contentDocument?.getElementById("save-state")?.textContent;
+  }
+  out.banner = frame.contentDocument.getElementById("banner").textContent;
+} catch (e) { out.crash = String(e.stack); }
+document.getElementById("out").textContent = JSON.stringify(out);
+</script>
+"""
+
+
+class HostedTestCase(unittest.TestCase):
+    def setUp(self):
+        self.server = create_hosted_server(port=0)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.port = self.server.server_address[1]
+
+    def request(self, method, path, body=None, host="127.0.0.1"):
+        connection = http.client.HTTPConnection(host, self.port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request(method, path, json.dumps(body) if body is not None else None,
+                           {"Content-Type": "application/json", "Host": "example.test",
+                            "Origin": "https://example.test"})
+        response = connection.getresponse()
+        return response.status, response.read()
+
+
+class HostedServerTests(HostedTestCase):
+    def test_answers_on_both_ip_versions_under_any_domain(self):
+        for host in ("127.0.0.1", "::1"):
+            status, body = self.request("GET", "/api/catalog", host=host)
+            self.assertEqual(status, 200, host)
+            self.assertTrue(json.loads(body)["hosted"])
+            self.assertNotIn("defaultScriptsDir", json.loads(body))
+
+    def test_nothing_on_the_server_can_be_read_or_written(self):
+        home = sample_home()
+        for method, path, body in (("GET", "/api/home", None), ("GET", "/api/export", None),
+                                   ("PUT", "/api/home", home), ("POST", "/api/import-home", {"home": home}),
+                                   ("POST", "/api/save-script", {"script": {}, "home": home}),
+                                   ("POST", "/api/pick-folder", {"home": home}),
+                                   ("GET", "/../data/dom.db", None)):
+            self.assertEqual(self.request(method, path, body)[0], 404, path)
+        self.assertFalse(hasattr(self.server, "store"))
+
+    def test_checks_imported_data(self):
+        self.assertEqual(self.request("POST", "/api/check-home", {"home": sample_home()})[0], 200)
+        self.assertEqual(self.request("POST", "/api/check-home", {"home": {"version": 9}})[0], 400)
+
+
+@unittest.skipUnless(EDGE, "brak Edge")
+class BrowserStoreTests(HostedTestCase):
+    def test_browser_keeps_the_data(self):
+        page = BROWSER_TEST.replace("HOME;", json.dumps(sample_home()) + ";", 1).encode("utf-8")
+
+        class WithTestPage(HostedHandler):
+            """Serves everything under /deimic/ only, like a proxy that strips the prefix."""
+            def parse_request(self):
+                ready = super().parse_request()
+                if ready:
+                    inside = self.path.startswith("/deimic/")
+                    self.path = self.path.removeprefix("/deimic") if inside else "/outside-the-prefix"
+                return ready
+
+            def _static(self, path):
+                if path == "/browser-test":
+                    return self._reply(200, page, "text/html; charset=utf-8", "default-src 'self' 'unsafe-inline'")
+                if path == "/app-under-test":  # the page itself forbids frames
+                    return self._reply(200, (ROOT / "web" / "index.html").read_bytes(),
+                                       "text/html; charset=utf-8", "default-src 'self' 'unsafe-inline' data:")
+                return super()._static(path)
+
+        self.server.RequestHandlerClass = WithTestPage
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            dom = subprocess.run(
+                [EDGE, "--headless=new", "--disable-gpu", f"--user-data-dir={Path(folder)}/profile",
+                 "--virtual-time-budget=20000", "--dump-dom", f"http://127.0.0.1:{self.port}/deimic/browser-test"],
+                capture_output=True, text=True, encoding="utf-8", timeout=90).stdout
+        out = json.loads(html.unescape(re.search(r'<pre id="out">(.*?)</pre>', dom, re.DOTALL)[1]))
+        self.assertNotIn("crash", out)
+        self.assertEqual(out["empty"], [0, 0, 900])
+        self.assertEqual(out["first"], {"revision": 1})
+        self.assertEqual(out["loaded"], len(sample_home()["devices"]))
+        self.assertEqual(out["conflict"][0], 409)
+        self.assertEqual(out["invalid"][0], 400)
+        self.assertEqual(out["badImport"][0], 400)
+        self.assertEqual(out["afterFailures"], 1)
+        self.assertEqual(out["offline"], {"revision": 2})
+        self.assertIn("brak miejsca", out["full"][1])
+        self.assertEqual(out["names"], ["deimic-studio.json", "Test.js", "Test.bez-etykiet.js", "Test.min.js"])
+        self.assertIn("uszkodzone", out["damaged"][1])
+        self.assertEqual(out["recovered"], {"revision": 1})
+        self.assertEqual((out["status"], out["banner"]), ("Zapisano w tej przeglądarce", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

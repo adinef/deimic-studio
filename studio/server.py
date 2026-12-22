@@ -1,5 +1,10 @@
-"""Local HTTP server: static files from web/ and a small JSON API."""
+"""HTTP server: static files from web/ and a small JSON API.
+
+Normally it is local and owns the data. In hosted mode it is public and keeps
+nothing: every visitor's data stays in their browser.
+"""
 import json
+import socket
 import subprocess
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -7,7 +12,7 @@ from pathlib import Path
 
 from studio import catalog, exporter, importer
 from studio.generator import generate
-from studio.store import ConflictError, Store, StoreError
+from studio.store import EMPTY_HOME, ConflictError, Store, StoreError, check_shape
 from studio.validation import check_block
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,6 +24,10 @@ PAGE_POLICY = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 's
                "frame-ancestors 'none'")
 # The simulator evaluates the generated code, so it gets no network at all.
 WORKER_POLICY = "default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'none'"
+
+SHARED_POSTS = {"/api/generate", "/api/import", "/api/check-block"}
+LOCAL_POSTS = SHARED_POSTS | {"/api/save-script", "/api/pick-folder", "/api/import-home"}
+HOSTED_POSTS = SHARED_POSTS | {"/api/script-files", "/api/check-home"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -48,6 +57,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _trusted(self):
         """Blocks other web pages (DNS rebinding, cross-site requests)."""
+        if self.server.hosted:
+            return True  # nothing here to protect: no data and no writes
         port = self.server.server_address[1]
         hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         origin = self.headers.get("Origin")
@@ -78,10 +89,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
         path = self.path.split("?", 1)[0]
         if path == "/api/catalog":
+            mode = ({"hosted": True, "emptyHome": EMPTY_HOME} if self.server.hosted
+                    else {"defaultScriptsDir": str(exporter.folder_for({}, self.server.root))})
             return self._json({"tiles": catalog.TILES, "deviceTypes": catalog.DEVICE_TYPES,
                                "registerTypes": catalog.REGISTER_TYPES, "templates": catalog.TEMPLATES,
-                               "limit": catalog.SCRIPT_LIMIT,
-                               "defaultScriptsDir": str(exporter.folder_for({}, self.server.root))})
+                               "limit": catalog.SCRIPT_LIMIT, **mode})
+        if self.server.hosted:
+            return self._static(path)
         if path == "/api/home":
             try:
                 return self._json(self.server.store.load())
@@ -107,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         if not self._trusted():
             return self._error(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
-        if self.path != "/api/home":
+        if self.server.hosted or self.path != "/api/home":
             return self._error(HTTPStatus.NOT_FOUND, "Nie ma takiego zasobu")
         home = self._body()
         if home is None:
@@ -124,8 +138,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._trusted():
             return self._error(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
-        if self.path not in ("/api/generate", "/api/import", "/api/check-block",
-                             "/api/save-script", "/api/pick-folder", "/api/import-home"):
+        if self.path not in (HOSTED_POSTS if self.server.hosted else LOCAL_POSTS):
             return self._error(HTTPStatus.NOT_FOUND, "Nie ma takiego zasobu")
         body = self._body()
         if body is None:
@@ -138,6 +151,11 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/pick-folder":
                 initial = exporter.folder_for(body["home"], self.server.root)
                 self._json({"folder": exporter.pick_folder(initial if initial.is_dir() else self.server.root)})
+            elif self.path == "/api/script-files":
+                self._json({"files": exporter.script_files(body["script"], body["home"])})
+            elif self.path == "/api/check-home":
+                check_shape(body["home"])
+                self._json({"home": body["home"]})
             elif self.path == "/api/check-block":
                 self._json({"messages": check_block(body["block"])})
             elif self.path == "/api/generate":
@@ -155,6 +173,25 @@ class Handler(BaseHTTPRequestHandler):
 
 def create_server(data_file=ROOT / "data" / "dom.db", port=8737, root=ROOT):
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.hosted = False
     server.store = Store(data_file)
     server.root = Path(root)
     return server
+
+
+class HostedHandler(Handler):
+    timeout = 30  # drops clients that connect and stay silent
+
+
+class HostedServer(ThreadingHTTPServer):
+    """Listens on IPv6 and IPv4 at once; mikr.us reaches the application over IPv6."""
+    address_family = socket.AF_INET6
+    hosted = True
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+
+
+def create_hosted_server(port=9000):
+    return HostedServer(("::", port), HostedHandler)

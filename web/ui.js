@@ -48,3 +48,12 @@ export const confirmDialog = (title, message, label, run) => dialog(title, el("p
   { label: "Anuluj", run: () => true },
   { label, primary: true, run },
 ]);
+
+export function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = el("a", { href: url, download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}

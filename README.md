@@ -45,6 +45,32 @@ SQLite `data/dom.db`; stan sprzed ostatniego zapisu w `data/dom.db.bak`. Dane ze
 „Eksportuj” pobiera całość jako jeden plik JSON, „Importuj” **zastępuje** całość zawartością
 takiego pliku.
 
+## Wersja publiczna (serwer)
+
+`python start.py --hosted` słucha na porcie 9000 (IPv4 i IPv6), bez logowania. Serwer nie
+przechowuje niczego: dane każdego użytkownika leżą w pamięci jego przeglądarki, a do serwera
+trafiają tylko na czas sprawdzenia i wygenerowania kodu. „Pobierz pliki” ściąga skrypty na dysk.
+Wyczyszczenie danych strony usuwa wszystko, więc kopią zapasową jest „Eksportuj”.
+
+Wdrożenie i aktualizacja na mikr.us (katalog `data/` nie jest wysyłany):
+
+    bash deploy/deploy.sh root@srvNN.mikr.us PORT_SSH
+
+Gdy pliki są już na serwerze, uruchom tam jako root, w katalogu projektu
+(opcjonalnie z portem, domyślnie 9000):
+
+    bash deploy/deploy-local.sh 3000
+
+Studio może też działać pod ścieżką. Przykład dla Caddy'ego:
+
+    redir /deimic /deimic/
+    handle_path /deimic/* {
+        reverse_proxy localhost:3000
+    }
+
+W panelu mikr.us domena musi wskazywać na port 9000 (HTTP). Podgląd usługi na serwerze:
+`systemctl status deimic-studio`, logi: `journalctl -u deimic-studio`.
+
 ## Czego studio nie robi
 
 - Nie wgrywa skryptów do modułu i nie steruje domem.
