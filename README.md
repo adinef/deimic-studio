@@ -12,8 +12,7 @@ Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1
 1. **Urządzenia.** Najpierw dodaj pomieszczenie (nieobowiązkowo, ale ułatwia szukanie). W DEIMIC Configurator kliknij kilka urządzeń (wstawią się do kodu),
    skopiuj kod i użyj „Wklej z konfiguratora”. Potem nadaj etykiety.
 2. **Skrypty.** Nowy skrypt albo szablon. Kafelki przeciągasz na szynę lub klikasz.
-3. **Symulator.** Ustaw godzinę i pogodę, kliknij „Uruchom”. Nic nie trafia do domu.
-   Zakładka **Symulacja** odtwarza cały przedział czasu (do 7 dni): wybierasz skrypty i to, kiedy się
+3. **Symulacja.** Osobna zakładka, nic nie trafia do domu. Odtwarza przedział czasu (do 7 dni): wybierasz skrypty i to, kiedy się
    uruchamiają, a lampy, kolory, rolety i reszta domu są animowane na osi czasu. Kliknięcie urządzenia
    przełącza je od wybranej chwili, np. wciska przycisk.
 4. **Kopiuj** jeden z wariantów (z etykietami, bez, zminifikowany) i wklej do konfiguratora.
@@ -34,7 +33,7 @@ Położenie jest przybliżone, a skrypt czeka, aż rolety staną.
 ## Układ okna
 
 Krawędzie między panelami można przeciągać (podwójne kliknięcie przywraca rozmiar). „Ukryj”
-w panelu JavaScript i w symulatorze robi miejsce na kafelki; panel wraca przyciskiem na krawędzi okna.
+w panelu JavaScript robi miejsce na kafelki; panel wraca przyciskiem na krawędzi okna.
 Obok tego przycisku są ikony kopiowania wszystkich trzech wariantów.
 Fioletowa jest logika, niebieskie warunki, pomarańczowe polecenia. Każdą z tych części palety można
 zwinąć, a przyciski nad nią pokazują tylko wybrane grupy.
@@ -101,7 +100,7 @@ W panelu mikr.us domena musi wskazywać na port 9000 (HTTP). Podgląd usługi na
 
 - Nie wgrywa skryptów do modułu i nie steruje domem.
 - Nie zamienia istniejącego JavaScriptu z powrotem na kafelki.
-- Symulator to atrapa napisana na podstawie instrukcji (`script_help.pdf`, wersja 1.4).
+- Symulacja to atrapa napisana na podstawie instrukcji (`script_help.pdf`, wersja 1.4).
   Prawdziwy moduł może zachować się inaczej. Polecenia dla grup ruszają w symulacji wszystkie światła
   albo rolety w podanych pokojach, bo studio nie zna grup urządzeń.
 

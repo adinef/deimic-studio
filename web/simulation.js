@@ -4,8 +4,15 @@ import { allSpecs } from "./blocks.js";
 import { walk } from "./devices.js";
 import { byRoom, deviceName, deviceSelect } from "./picker.js";
 import { prefs, savePrefs } from "./prefs.js";
-import { WEATHER, weatherCall } from "./simulator.js";
 import { el, selectBox } from "./ui.js";
+
+const WEATHER = [["temp", "temp. °C", 25], ["raining", "deszcz 0/1", 0], ["wind", "wiatr m/s", 2],
+  ["cloud", "chmury %", 30], ["humidity", "wilgotność %", 50], ["temp_min", "min °C", 15],
+  ["temp_max", "maks °C", 27], ["wind_dir", "kierunek °", 180], ["pressure", "ciśnienie", 1013]];
+
+// The call that means the script reads this value.
+const weatherCall = (key) => ({ raining: "get_weather_raining", wind: "get_weather_wind_speed", temp: "get_weather_temp()" }[key]
+  || `get_weather_${key}`);
 
 const TRIGGERS = [["every", "co ile minut"], ["daily", "codziennie o"], ["start", "raz, na początku"],
   ["on", "gdy włączy się"], ["off", "gdy wyłączy się"]];

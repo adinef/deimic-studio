@@ -136,8 +136,7 @@ try {
   one(".category.action .category-head").click();
   out.folded = [before > 20, commands(), all(".stock-list h3").map((n) => n.textContent)];
   one(".code button", "Ukryj").click();
-  one(".simulator button", "Ukryj").click();
-  out.hidden = [one(".code").getBoundingClientRect().width, one(".simulator").getBoundingClientRect().height];
+  out.hidden = one(".code").getBoundingClientRect().width;
   const icons = all(".copy-icon");
   const copied = [];
   Object.defineProperty(frame.contentWindow.navigator, "clipboard",
@@ -286,11 +285,10 @@ class BrowserStoreTests(HostedTestCase):
         self.assertEqual(out["picked"], ["d1", "d13", "d25", "d37", "d49", "d61", "d73", "d85"])
         self.assertEqual(out["groups"], ["Polecenia", "Rolety"])
         self.assertEqual(out["folded"], [True, 0, ["Logika", "Warunki", "Polecenia"]])
-        self.assertEqual(out["hidden"], [0, 0])
+        self.assertEqual(out["hidden"], 0)
         self.assertEqual(out["copied"], [[True, True, True], [False, True, True], [False, True, False]])
         self.assertEqual(out["resized"], 20)
-        self.assertEqual((out["prefs"]["groups"], out["prefs"]["codeHidden"], out["prefs"]["simHidden"]),
-                         ([], False, True))
+        self.assertEqual((out["prefs"]["groups"], out["prefs"]["codeHidden"]), ([], False))
         self.assertEqual((out["total"], out["homeless"]), (100, 4))
         self.assertGreater(out["words"], 0)
         self.assertLess(out["words"], 100)

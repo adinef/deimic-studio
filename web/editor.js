@@ -5,7 +5,6 @@ import { createCodePanel } from "./codepanel.js";
 import { nextSlot, walk } from "./devices.js";
 import { deviceName, deviceSelect, pickDevices } from "./picker.js";
 import { prefs, resizer, savePrefs } from "./prefs.js";
-import { createSimulator } from "./simulator.js";
 import { confirmDialog, el, newId, selectBox } from "./ui.js";
 
 const WEEKDAYS = [[1, "pn"], [2, "wt"], [3, "śr"], [4, "cz"], [5, "pt"], [6, "so"], [0, "nd"]];
@@ -24,7 +23,6 @@ let generateTimer = null;
 let generation = 0;
 const histories = new Map(); // script id -> { undo: [], redo: [], key }
 const nodes = {};
-let simulator = null;
 let codePanel = null;
 
 const script = () => app.home.scripts.find((s) => s.id === scriptId) || null;
@@ -418,9 +416,6 @@ async function generate() {
   }
   codePanel.update(current, result);
   showProblems();
-  // Simulate what would be pasted: the minified form once the readable one is too long.
-  const { full, min } = result.variants;
-  simulator.update(current, { ...(full.length > result.limit ? min : full), problems: result.problems });
 }
 
 function showProblems() {
@@ -552,9 +547,6 @@ function layout() {
   nodes.code.hidden = prefs.codeHidden;
   nodes.codeBar.hidden = prefs.codeHidden;
   nodes.codeTab.hidden = !prefs.codeHidden;
-  simulator.node.hidden = prefs.simHidden;
-  nodes.simBar.hidden = prefs.simHidden;
-  nodes.simTab.hidden = !prefs.simHidden;
 }
 
 function scriptBar() {
@@ -622,20 +614,16 @@ export function renderEditor(root, application) {
       oninput: (e) => { filter = e.target.value; renderPalette(); },
     }),
     nodes.groups, nodes.tiles);
-  simulator ??= createSimulator(() => app, () => togglePanel("simHidden"));
   nodes.workbench = el("div", { class: "workbench" });
   const paletteBar = resizer({ target: nodes.workbench, name: "palette", axis: "x", direction: 1, min: 160,
     max: () => window.innerWidth * 0.4, title: "Szerokość listy kafelków" });
   nodes.codeBar = resizer({ target: nodes.workbench, name: "code", axis: "x", direction: -1, min: 260,
     max: () => window.innerWidth * 0.6, title: "Szerokość podglądu kodu" });
-  nodes.simBar = resizer({ target: simulator.node, name: "simulator", axis: "y", direction: -1, min: 110,
-    max: () => window.innerHeight * 0.6, title: "Wysokość symulatora" });
   nodes.codeTab = el("div", { class: "side-tab" }, codePanel.strip,
     el("button", { class: "side-open", title: "Pokaż podgląd JavaScript", onclick: () => togglePanel("codeHidden") },
       "◂ Pokaż JavaScript"));
-  nodes.simTab = el("button", { class: "bottom-tab", onclick: () => togglePanel("simHidden") }, "▴ Pokaż symulator");
   nodes.workbench.append(palette, paletteBar, nodes.rail, nodes.codeBar, nodes.code, nodes.codeTab);
-  root.replaceChildren(scriptBar(), nodes.workbench, nodes.simBar, simulator.node, nodes.simTab);
+  root.replaceChildren(scriptBar(), nodes.workbench);
   layout();
   renderPalette();
   renderRail();

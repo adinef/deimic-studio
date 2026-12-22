@@ -375,7 +375,7 @@
     return world;
   }
 
-  // One run of one script; waiting just moves the clock.
+  // One run of one script; waiting just moves the clock. The tests check generated code with it.
   function runScript(code, env) {
     const world = createWorld(env);
     world.sleep = (ms) => world.advance(world.elapsed() + ms);
