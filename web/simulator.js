@@ -9,7 +9,7 @@ const WEATHER = [["temp", "temp. °C", 25], ["raining", "deszcz 0/1", 0], ["wind
 
 const STATES = {
   output: [[0, "wyłączone"], [1, "włączone"]],
-  roller: [[1, "zatrzymana"], [4, "na górze"], [5, "na dole"], [2, "jedzie w górę"], [3, "jedzie w dół"]],
+  roller: [[1, "zatrzymana"], [4, "na górze"], [5, "na dole"], [2, "jedzie w górę"], [3, "jedzie w dół"], [0, "nieznane"]],
   input: [[0, "brak sygnału"], [1, "krótkie kliknięcie"], [2, "długie kliknięcie"]],
 };
 
@@ -63,10 +63,16 @@ export function createSimulator(getApp) {
     walk(script.tiles, (tile) => {
       const spec = allSpecs(app).find((t) => t.kind === tile.kind);
       if (spec?.category !== "condition") {
-        if (tile.kind === "output_toggle" || tile.kind === "dimmer_toggle") read.add(tile.params.device);
+        if (["output_toggle", "output_blink", "dimmer_toggle", "dimmer_step", "roller_vent"].includes(tile.kind)) {
+          read.add(tile.params.device);
+        }
+        if (tile.kind === "roller_position") for (const id of tile.params.devices) read.add(id);
         return;
       }
-      for (const item of spec.fields) if (item.type === "device") read.add(tile.params[item.name]);
+      for (const item of spec.fields) {
+        if (item.type === "device") read.add(tile.params[item.name]);
+        if (item.type === "devices") for (const id of tile.params[item.name]) read.add(id);
+      }
       if (tile.kind === "room_temperature") rooms.add(tile.params.place);
     });
     const code = result?.code || "";

@@ -50,7 +50,48 @@
     };
 
     const rollers = { up: [4, "w górę"], down: [5, "w dół"], stop: [1, "stop"] };
-    const roller = (direction) => (a, n) => act(["roller"], a, n, rollers[direction][0], rollers[direction][1]);
+    // A roller takes its travel time to reach an end; opening is in percent, unknown until an end is reached.
+    const moves = {};
+    const openings = {};
+    for (const device of devices) {
+      if (states[device.id] === 4) openings[device.id] = 100;
+      if (states[device.id] === 5) openings[device.id] = 0;
+    }
+    function settle(device) {
+      const move = device && moves[device.id];
+      if (!move) return;
+      const up = move.direction === "up";
+      const share = ((elapsed - move.at) / 1000 / ((up ? device.travelUp : device.travelDown) || 20)) * 100;
+      const from = openings[device.id];
+      move.at = elapsed;
+      move.share += share;
+      if (from !== undefined) openings[device.id] = Math.min(100, Math.max(0, from + (up ? share : -share)));
+      if (move.share >= 100 || openings[device.id] === (up ? 100 : 0)) {
+        openings[device.id] = up ? 100 : 0;
+        states[device.id] = up ? 4 : 5;
+        delete moves[device.id];
+      }
+    }
+    const roller = (direction) => (a, n) => {
+      const device = find(["roller"], a, n);
+      settle(device);
+      let text = rollers[direction][1];
+      if (device && direction === "stop") {
+        if (moves[device.id]) states[device.id] = 1;
+        delete moves[device.id];
+        if (openings[device.id] !== undefined) text += `, otwarta w ok. ${Math.round(openings[device.id])} %`;
+      } else if (device && states[device.id] !== rollers[direction][0]) {
+        moves[device.id] = { direction, at: elapsed, share: 0 };
+        states[device.id] = direction === "up" ? 2 : 3;
+        settle(device);
+      }
+      act(["roller"], a, n, undefined, text);
+    };
+    const rollerOrStop = (direction) => (a, n) => {
+      const device = find(["roller"], a, n);
+      settle(device);
+      roller(device && moves[device.id] ? "stop" : direction)(a, n);
+    };
     const groupRollers = (direction) => (groups, levels, rooms, subgroup) =>
       log(`Grupa rolet (${groups}), piętra ${levels}, pokoje ${rooms}, strony ${subgroup}: ${rollers[direction][1]}`);
 
@@ -61,7 +102,7 @@
       get_input: (a, n) => read(["input"], a, n, 0),
       get_output: (a, n) => read(["output"], a, n, 0),
       get_dimmer: (a, n) => read(["dimmer", "rgb"], a, n, 0),
-      get_roller: (a, n) => read(["roller"], a, n, 0),
+      get_roller: (a, n) => { settle(find(["roller"], a, n)); return read(["roller"], a, n, 0); },
       get_recuperator: (a, n) => read(["recuperator"], a, n, 0),
       get_heat: (a, n) => read(["heating"], a, n, 0),
       get_water: (a, n) => read(["watering"], a, n, 0),
@@ -82,7 +123,8 @@
         const on = read(["output"], a, n, 0) === 1 ? 0 : 1;
         act(["output"], a, n, on, on ? "włączone" : "wyłączone");
       },
-      set_output_set: (a, n, off, on) => act(["output"], a, n, 1, `włączone na ${on / 10} s`),
+      set_output_set: (a, n, off, on) => act(["output"], a, n, off ? undefined : 1,
+        `${off ? `za ${off / 10} s ` : ""}włączone na ${on / 10} s`),
       set_dimmer_set: (a, n, v, t) => act(["dimmer", "rgb"], a, n, v, `${v} % w ${t / 100} s`),
       set_dimmer_settime: (a, n, v, t, hold) =>
         act(["dimmer", "rgb"], a, n, v, `${v} % w ${t / 100} s, zgaśnie po ${hold} s`),
@@ -96,8 +138,8 @@
       set_roller_up: roller("up"),
       set_roller_down: roller("down"),
       set_roller_stop: roller("stop"),
-      set_roller_upstop: roller("up"),
-      set_roller_downstop: roller("down"),
+      set_roller_upstop: rollerOrStop("up"),
+      set_roller_downstop: rollerOrStop("down"),
       set_roller_step: (a, n) => act(["roller"], a, n, undefined, "kolejny krok"),
       set_roller_groupup: groupRollers("up"),
       set_roller_groupdown: groupRollers("down"),

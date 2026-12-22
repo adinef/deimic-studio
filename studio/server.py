@@ -178,8 +178,13 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, str(error))
 
 
+class Server(ThreadingHTTPServer):
+    # A page is some fifteen files, each on its own connection; the default of 5 waiting ones refuses some.
+    request_queue_size = 128
+
+
 def create_server(data_file=ROOT / "data" / "dom.db", port=8737, root=ROOT):
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = Server(("127.0.0.1", port), Handler)
     server.hosted = False
     server.store = Store(data_file)
     server.root = Path(root)
@@ -190,7 +195,7 @@ class HostedHandler(Handler):
     timeout = 30  # drops clients that connect and stay silent
 
 
-class HostedServer(ThreadingHTTPServer):
+class HostedServer(Server):
     """Listens on IPv6 and IPv4 at once; mikr.us reaches the application over IPv6."""
     address_family = socket.AF_INET6
     hosted = True

@@ -19,7 +19,7 @@ from studio.generator import generate  # noqa: E402
 from studio.minify import minify  # noqa: E402
 from studio.validation import check_block  # noqa: E402
 from studio.server import create_server  # noqa: E402
-from studio.store import EMPTY_HOME, ConflictError, Store, StoreError  # noqa: E402
+from studio.store import EMPTY_HOME, ConflictError, Store, StoreError, check_shape  # noqa: E402
 
 
 def device(device_id, kind, address, number, **extra):
@@ -32,7 +32,7 @@ def sample_home():
     home["places"] = [{"id": "p1", "label": "Salon", "levelId": 1, "roomId": 3}]
     home["devices"] = [
         device("out", "output", 41, 16, label="Lampa w salonie"),
-        device("rol", "roller", 11, 1, label="Roleta łazienka"),
+        device("rol", "roller", 11, 1, label="Roleta łazienka", travelUp=20, travelDown=18),
         device("dim", "dimmer", 7, 2),
         device("rgb", "rgb", 8, 0),
         device("heat", "heating", 9, 4),
@@ -160,18 +160,60 @@ class ActionTests(unittest.TestCase):
             self.assertEqual(len(code.splitlines()), 3)
             self.assertLess(len(code.splitlines()[1]), 120)
 
+    def test_partly_open_roller_starts_from_an_end(self):
+        home = sample_home()
+        home["devices"].append(device("rol2", "roller", 11, 2, travelUp=30, travelDown=28.5))
+        code = code_of([tile("roller_position", params={"devices": ["rol", "rol2"], "value": 50})], home=home)
+        self.assertEqual(code, "\n".join([
+            "if (get_roller(11, 1) != 5) {", "  set_roller_down(11, 1);", "}",
+            "if (get_roller(11, 2) != 5) {", "  set_roller_down(11, 2);", "}",
+            "var w1 = 0;",
+            "while ((get_roller(11, 1) != 5 || get_roller(11, 2) != 5) && w1 < 34) {",
+            "  sleep(1);", "  w1 = w1 + 1;", "}", "sleep(1);",
+            "set_roller_up(11, 1);", "set_roller_up(11, 2);",
+            "msleep(10000);", "set_roller_stop(11, 1);", "msleep(5000);", "set_roller_stop(11, 2);",
+        ]))
+        nearer_top = code_of([tile("roller_position", params={"devices": ["rol"], "value": 75})])
+        self.assertIn("get_roller(11, 1) != 4", nearer_top)
+        self.assertTrue(nearer_top.endswith("set_roller_down(11, 1);\nmsleep(4500);\nset_roller_stop(11, 1);"))
+        self.check("roller_position", {"devices": ["rol"], "value": 100}, "set_roller_up(11, 1);")
+        self.check("roller_position", {"devices": ["rol"], "value": 0}, "set_roller_down(11, 1);")
+
+    def test_new_device_tiles_follow_the_manual(self):
+        self.check("output_later", {"device": "out", "delay": 30, "seconds": 120}, "set_output_set(41, 16, 300, 1200, 0);")
+        self.check("dimmer_wave", {"device": "dim", "period": 1.15}, "set_dimmer_wave(7, 2, 5);")
+        self.check("roller_button", {"device": "rol", "mode": "upstop"}, "set_roller_upstop(11, 1);")
+        self.check("roller_vent", {"device": "rol", "seconds": 5},
+                   "if (get_roller(11, 1) == 5) {\n  set_roller_up(11, 1);\n  sleep(5);\n  set_roller_stop(11, 1);\n}")
+        self.check("dimmer_step", {"device": "dim", "direction": "down", "step": 20, "fade": 1},
+                   "var v1 = get_dimmer(7, 2);\nif (v1 != -1) {\n  set_dimmer_set(7, 2, Math.max(0, v1 - 20), 100);\n}")
+        self.check("roller_tilt", {"device": "rol", "count": 3, "pulse": 50},
+                   "var i1 = 0;\nwhile (i1 < 3) {\n  i1 = i1 + 1;\n  set_roller_up(11, 1);\n  msleep(50);\n"
+                   "  set_roller_stop(11, 1);\n  msleep(100);\n}")
+
+    def test_loop_reads_conditions_in_every_round(self):
+        loop = tile("while", "w", {"limit": 5}, conditions=[tile("output_state", "c", {"device": "out"})],
+                    then=[tile("sleep", "s")])
+        self.assertEqual(code_of([loop]), "\n".join([
+            "var i1 = 0;", "var g2 = 1;", "while (g2 == 1 && i1 < 5) {", "  i1 = i1 + 1;", "  g2 = 0;",
+            "  var v3 = get_output(41, 16);", "  if (v3 != -1) {", "    if (v3 == 1) {", "      g2 = 1;",
+            "      sleep(1);", "    }", "  }", "}"]))
+
     def test_every_action_tile_generates_code(self):
         home = sample_home()
         home["devices"] += [device(k, k, 1, 1, registerType=3, zone="Z")
                             for k in ("recuperator", "climate", "watering")]
         for spec in catalog.TILES:
-            if spec["category"] != "action" and spec["kind"] not in ("sleep", "stop"):
+            if spec["category"] != "action" and spec["kind"] not in ("sleep", "sleep_random", "stop"):
                 continue
             params = {}
             for field in spec["fields"]:
                 if field["type"] == "device":
                     params[field["name"]] = next(d["id"] for d in home["devices"]
                                                  if d["type"] in field["deviceTypes"])
+                elif field["type"] == "devices":
+                    params["devices"] = [d["id"] for d in home["devices"]
+                                         if d["type"] in field["deviceTypes"] and d["id"] != "roller"]
                 elif field["type"] == "variable":
                     params["variable"] = "v1"
                 elif field["type"] == "text" and not field["default"]:
@@ -190,7 +232,7 @@ class ActionTests(unittest.TestCase):
 class ConditionTests(unittest.TestCase):
     def test_every_condition_tile_generates_code(self):
         home = sample_home()
-        home["devices"] += [device(k, k, 1, 1) for k in ("roller2", "input", "recuperator", "counter")
+        home["devices"] += [device(k, k, 1, 1) for k in ("roller2", "input", "recuperator", "counter", "watering")
                             if k != "roller2"]
         for spec in catalog.TILES:
             if spec["category"] != "condition":
@@ -199,12 +241,25 @@ class ConditionTests(unittest.TestCase):
             for field in spec["fields"]:
                 if field["type"] == "device":
                     params["device"] = next(d["id"] for d in home["devices"] if d["type"] in field["deviceTypes"])
+                elif field["type"] == "devices":
+                    params["devices"] = [d["id"] for d in home["devices"] if d["type"] in field["deviceTypes"]]
                 elif field["type"] == "variable":
                     params["variable"] = "v1"
                 elif field["type"] == "place":
                     params["place"] = "p1"
             with self.subTest(spec["kind"]):
                 self.assertIn("if (", code_of([when(tile(spec["kind"], "c", params))], home=copy.deepcopy(home)))
+
+    def test_months_can_cross_the_new_year(self):
+        summer = code_of([when(tile("months", "c", {"start": 6, "end": 8}))])
+        self.assertIn("get_yday() >= 151 && get_yday() < 243", summer)
+        winter = code_of([when(tile("months", "c", {"start": 11, "end": 2}))])
+        self.assertIn("get_yday() >= 304 || get_yday() < 59", winter)
+
+    def test_state_of_many_devices(self):
+        code = code_of([when(tile("many_state", "c", {"devices": ["heat", "dim"], "match": "any"}),
+                             tile("daylight", "d"))])
+        self.assertIn("if ((v1 == 1 || v2 > 0) && get_light() == 1) {", code)
 
     def test_hours_over_midnight_use_or(self):
         code = code_of([when(tile("hours", "c", {"start": "22:00", "end": "06:00"}))])
@@ -242,6 +297,22 @@ class ProblemTests(unittest.TestCase):
     def test_broken_condition_skips_whole_if(self):
         result = run([when(tile("output_state", "c"))])
         self.assertNotIn("set_output_on", result["variants"]["plain"]["code"])
+
+    def test_partial_opening_needs_travel_times(self):
+        home = sample_home()
+        home["devices"].append(device("bare", "roller", 11, 3, label="Bez czasu"))
+        half = tile("roller_position", "a", {"devices": ["rol", "bare"], "value": 50})
+        messages = [p["message"] for p in run([half], home)["problems"]]
+        self.assertEqual(messages, ["Wpisz czasy przejazdu w zakładce Urządzenia: Bez czasu"])
+        self.assertEqual(run([tile("roller_position", "a", {"devices": ["bare"], "value": 0})], home)["problems"], [])
+
+    def test_device_lists_are_checked(self):
+        for wrong in ([], ["nope"], ["out", "out"], ["rol"], "out", [["out"]]):
+            self.assertTrue(run([tile("outputs_many", "a", {"devices": wrong})])["problems"], wrong)
+
+    def test_loop_without_a_pause_is_a_warning(self):
+        loop = tile("while", "w", conditions=[tile("daylight", "c")], then=[tile("output_on", "a", {"device": "out"})])
+        self.assertEqual([p["level"] for p in run([loop])["problems"]], ["warning"])
 
     def test_injection_through_select_is_rejected(self):
         result = run([when(tile("weather", "c", {"op": "> 0 || true ||"}))])
@@ -454,6 +525,29 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(StoreError):
             self.store.replace(bad)
         self.assertEqual(self.store.load()["revision"], 1)
+
+
+class TravelTimeTests(unittest.TestCase):
+    def test_older_database_gains_the_columns(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "dom.db"
+            Store(path).save(sample_home())
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute("ALTER TABLE devices DROP COLUMN travel_up")
+                connection.execute("ALTER TABLE devices DROP COLUMN travel_down")
+            home = Store(path).load()
+            self.assertEqual(len(home["devices"]), len(sample_home()["devices"]))
+            home["devices"][1].update(travelUp=21.5, travelDown=19, placeId="")
+            Store(path).save(home)
+            saved = Store(path).load()["devices"][1]
+            self.assertEqual((saved["travelUp"], saved["travelDown"], saved["placeId"]), (21.5, 19, ""))
+
+    def test_nonsense_is_rejected(self):
+        for wrong in (0, -5, "20", True, 601):
+            home = sample_home()
+            home["devices"][1]["travelUp"] = wrong
+            with self.assertRaises(StoreError):
+                check_shape(home)
 
 
 class ServerTests(unittest.TestCase):

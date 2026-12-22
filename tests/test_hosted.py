@@ -81,6 +81,90 @@ document.getElementById("out").textContent = JSON.stringify(out);
 """
 
 
+# Seeds a house with 100 devices and works in the real page, shown in a frame.
+BIG_HOME_TEST = """
+<!doctype html><meta charset="utf-8"><pre id="out"></pre><script type="module">
+const out = {};
+const types = ["output", "roller", "dimmer", "heating"];
+const home = {
+  version: 1, revision: 1, settings: { slotBase: 900 }, variables: [], customTiles: [],
+  places: Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, label: `Pokój ${i}`, levelId: 1, roomId: i })),
+  devices: Array.from({ length: 100 }, (_, i) => ({ id: `d${i}`, label: `Urządzenie ${i}`, type: types[i % 4],
+    address: 41, number: i, placeId: i < 96 ? `p${i % 12}` : "" })),
+  scripts: [{ id: "s", name: "Test", runNote: "", tiles: [
+    { id: "t", kind: "rollers_many", params: { move: "down", devices: [] } }] }],
+};
+try {
+  localStorage.clear();
+  localStorage.setItem("deimic-studio", JSON.stringify(home));
+  const frame = document.createElement("iframe");
+  frame.style = "width:1400px;height:900px";
+  frame.src = "app-under-test";
+  document.body.append(frame);
+  const all = (s) => [...frame.contentDocument.querySelectorAll(s)];
+  const one = (s, text) => all(s).find((n) => !text || n.textContent.includes(text));
+  const until = async (test) => {
+    for (let i = 0; i < 100; i++) {
+      const found = test();
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`timeout: ${test}`);
+  };
+  const type = (node, value) => { node.value = value; node.dispatchEvent(new Event("input", { bubbles: true })); };
+  const pick = (node, text) => {
+    node.selectedIndex = [...node.options].findIndex((o) => o.textContent === text);
+    node.dispatchEvent(new Event("change"));
+  };
+  const saved = () => JSON.parse(localStorage.getItem("deimic-studio"));
+
+  // choosing many rollers by room
+  (await until(() => one("button.many"))).click();
+  pick(one(".dialog select"), "Pokój 1");
+  one(".dialog button", "Zaznacz lub odznacz").click();
+  one(".dialog button.primary").click();
+  out.picked = (await until(() => saved().scripts[0].tiles[0].params.devices.length
+    && saved().scripts[0].tiles[0].params.devices));
+
+  // palette groups, hidden panels, resizing
+  one(".group-filter .chip", "Rolety").click();
+  out.groups = all(".stock-list h3").map((n) => n.textContent);
+  one("button", "Ukryj kod").click();
+  one("button", "Ukryj symulator").click();
+  out.hidden = [one(".code").getBoundingClientRect().width, one(".simulator").getBoundingClientRect().height];
+  one("button", "Pokaż kod").click();
+  const wide = one(".palette").getBoundingClientRect().width;
+  one(".resizer").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  out.resized = Math.round(one(".palette").getBoundingClientRect().width - wide);
+  out.prefs = JSON.parse(localStorage.getItem("deimic-studio-ui"));
+
+  // the device list
+  one(".tab", "Urządzenia").click();
+  out.total = all(".card.wide tr:not(.group)").length;
+  type(one(".filters input"), "urzadzenie roleta pokoj 1");
+  out.words = all(".card.wide tr:not(.group)").length;
+  type(one(".filters input"), "");
+  pick(one(".filters select"), "bez pomieszczenia");
+  out.homeless = all(".card.wide tr:not(.group)").length;
+  one("button", "Edytuj").click();
+  one(".bulk button", "Zaznacz pokazane").click();
+  pick(one(".bulk select"), "Pokój 3");
+  pick(all(".filters select")[0], "wszystkie pomieszczenia");
+  type(one(".filters input"), "41,1");
+  one("[data-device=d1] input[type=checkbox]").click();
+  pick(one(".bulk select"), "bez pomieszczenia");
+  one("button", "Zapisz zmiany").click();
+  one(".dialog button.primary").click();
+  await until(() => saved().devices[99].placeId === "p3");
+  out.moved = saved().devices.filter((d) => d.placeId === "p3").length;
+  out.freed = saved().devices[1].placeId;
+  out.banner = one("#banner").textContent;
+} catch (e) { out.crash = String(e.stack); }
+document.getElementById("out").textContent = JSON.stringify(out);
+</script>
+"""
+
+
 class HostedTestCase(unittest.TestCase):
     def setUp(self):
         self.server = create_hosted_server(port=0)
@@ -124,8 +208,9 @@ class HostedServerTests(HostedTestCase):
 
 @unittest.skipUnless(EDGE, "brak Edge")
 class BrowserStoreTests(HostedTestCase):
-    def test_browser_keeps_the_data(self):
-        page = BROWSER_TEST.replace("HOME;", json.dumps(sample_home()) + ";", 1).encode("utf-8")
+    def run_page(self, page):
+        """Serves the page next to the application and returns what it left in #out."""
+        page = page.encode("utf-8")
 
         class WithTestPage(HostedHandler):
             """Serves everything under /deimic/ only, like a proxy that strips the prefix."""
@@ -152,6 +237,23 @@ class BrowserStoreTests(HostedTestCase):
                 capture_output=True, text=True, encoding="utf-8", timeout=90).stdout
         out = json.loads(html.unescape(re.search(r'<pre id="out">(.*?)</pre>', dom, re.DOTALL)[1]))
         self.assertNotIn("crash", out)
+        return out
+
+    def test_hundred_devices_stay_manageable(self):
+        out = self.run_page(BIG_HOME_TEST)
+        self.assertEqual(out["picked"], ["d1", "d13", "d25", "d37", "d49", "d61", "d73", "d85"])
+        self.assertEqual(out["groups"], ["Rolety"])
+        self.assertEqual(out["hidden"], [0, 0])
+        self.assertEqual(out["resized"], 20)
+        self.assertEqual((out["prefs"]["groups"], out["prefs"]["codeHidden"], out["prefs"]["simHidden"]),
+                         (["Rolety"], False, True))
+        self.assertEqual((out["total"], out["homeless"]), (100, 4))
+        self.assertGreater(out["words"], 0)
+        self.assertLess(out["words"], 100)
+        self.assertEqual((out["moved"], out["freed"], out["banner"]), (12, "", ""))
+
+    def test_browser_keeps_the_data(self):
+        out = self.run_page(BROWSER_TEST.replace("HOME;", json.dumps(sample_home()) + ";", 1))
         self.assertEqual(out["empty"], [0, 0, 900])
         self.assertEqual(out["first"], {"revision": 1})
         self.assertEqual(out["loaded"], len(sample_home()["devices"]))

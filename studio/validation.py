@@ -38,6 +38,13 @@ def _check_field(spec, value, home):
             return "Wybierz urządzenie"
         if found["type"] not in spec["deviceTypes"]:
             return "To urządzenie ma niewłaściwy typ"
+    elif kind == "devices":
+        if not isinstance(value, list) or not value:
+            return "Wybierz co najmniej jedno urządzenie"
+        types = {d["id"]: d["type"] for d in home["devices"]}
+        if (any(not isinstance(item, str) or types.get(item) not in spec["deviceTypes"] for item in value)
+                or len(set(value)) != len(value)):
+            return "Wybierz urządzenia ponownie"
     elif kind == "number":
         if not _is_number(value):
             return "Podaj liczbę"
@@ -93,6 +100,14 @@ def _check_extra(tile, home):
     kind, params = tile["kind"], tile.get("params", {})
     if kind == "hours" and params.get("start") == params.get("end"):
         return [("end", "Początek i koniec muszą się różnić")]
+    if kind == "sleep_random" and _is_number(params.get("low")) and _is_number(params.get("high")) \
+            and params["low"] > params["high"]:
+        return [("high", "Druga liczba nie może być mniejsza od pierwszej")]
+    if kind == "roller_position" and isinstance(params.get("devices"), list) and params.get("value") not in (0, 100):
+        missing = [d["label"] for d in home["devices"] if d["id"] in params["devices"]
+                   and not (d.get("travelUp") and d.get("travelDown"))]
+        if missing:
+            return [("devices", f"Wpisz czasy przejazdu w zakładce Urządzenia: {', '.join(missing)}")]
     if kind.startswith("sonos"):
         zone = next((d.get("zone", "") for d in home["devices"] if d["id"] == params.get("device")), "")
         if ";;" in zone or ";;" in str(params.get("message", "")):
@@ -198,8 +213,12 @@ def validate_script(script, home):
                     problems.append(problem("Brak numeru zmiennej: usuń kafelek i dodaj go ponownie", tile_id))
                 elif slots.get(slot, 0) > 1:
                     problems.append(problem(f"Zmienna {slot} jest używana w dwóch miejscach", tile_id))
-            if spec["kind"] == "if" and not tile.get("conditions"):
+            if "conditions" in spec["containers"] and not tile.get("conditions"):
                 problems.append(problem("Dodaj warunek", tile_id))
+            if spec["kind"] == "while" and tile.get("then") and not any(
+                    inner.get("kind") in ("sleep", "sleep_random") for inner in walk(tile["then"])):
+                problems.append(problem("Dodaj w środku „Czekaj”, inaczej pętla obciąży moduł", tile_id,
+                                        level="warning"))
             if "then" in spec["containers"] and not tile.get("then") and not tile.get("else"):
                 problems.append(problem("Blok jest pusty", tile_id, level="warning"))
             check(tile.get("conditions"), "condition")

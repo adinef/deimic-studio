@@ -9,7 +9,7 @@ Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1
 
 ## Jak z tego korzystać
 
-1. **Urządzenia.** Najpierw dodaj pomieszczenie (bez tego nie dodasz urządzenia). W DEIMIC Configurator kliknij kilka urządzeń (wstawią się do kodu),
+1. **Urządzenia.** Najpierw dodaj pomieszczenie (nieobowiązkowo, ale ułatwia szukanie). W DEIMIC Configurator kliknij kilka urządzeń (wstawią się do kodu),
    skopiuj kod i użyj „Wklej z konfiguratora”. Potem nadaj etykiety.
 2. **Skrypty.** Nowy skrypt albo szablon. Kafelki przeciągasz na szynę lub klikasz.
 3. **Symulator.** Ustaw godzinę i pogodę, kliknij „Uruchom”. Nic nie trafia do domu.
@@ -21,7 +21,24 @@ Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1
 5. **Zapisz do plików** tworzy `Nazwa.js`, `Nazwa.bez-etykiet.js` i `Nazwa.min.js` w wybranym
    katalogu, a bez wyboru w `scripts/` obok aplikacji.
 
+## Rolety otwarte częściowo
+
+Deimic nie ma polecenia „otwórz na 50 %”: zna tylko górę, dół i stop. Kafelek „Otwórz częściowo”
+najpierw dojeżdża do końca, a potem jedzie w drugą stronę przez odpowiednią część czasu przejazdu.
+Zmierz stoperem pełny przejazd w górę i w dół i wpisz oba czasy przy rolecie w „Urządzeniach”.
+Położenie jest przybliżone, a skrypt czeka, aż rolety staną.
+
+## Układ okna
+
+Krawędzie między panelami można przeciągać (podwójne kliknięcie przywraca rozmiar). „Ukryj kod”
+i „Ukryj symulator” robią miejsce na kafelki, a przyciski nad paletą pokazują tylko wybrane grupy.
+Układ pamięta przeglądarka, nie trafia on do eksportu.
+
 ## Zmiany w urządzeniach
+
+Pomieszczenie jest nieobowiązkowe. Listę filtruje się po nazwie, pokoju, typie i adresie, a zaznaczone
+urządzenia można przenieść do pokoju za jednym razem.
+
 
 Zakładka „Urządzenia” otwiera się jako podgląd. „Edytuj” pozwala zmieniać kopię danych,
 a „Zapisz zmiany” pokazuje listę tego, co dodane, usunięte i zmienione, i dopiero po

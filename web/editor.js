@@ -3,11 +3,14 @@ import * as api from "./api.js";
 import { allSpecs, blockDialog } from "./blocks.js";
 import { createCodePanel } from "./codepanel.js";
 import { nextSlot, walk } from "./devices.js";
+import { deviceName, deviceSelect, pickDevices } from "./picker.js";
+import { prefs, resizer, savePrefs } from "./prefs.js";
 import { createSimulator } from "./simulator.js";
 import { confirmDialog, el, newId, selectBox } from "./ui.js";
 
 const WEEKDAYS = [[1, "pn"], [2, "wt"], [3, "śr"], [4, "cz"], [5, "pt"], [6, "so"], [0, "nd"]];
 const BODY = ["logic", "action"];
+const MANY_DEVICES = 12; // from here on a tile also offers the searchable popup
 
 let app;
 let scriptId = null;
@@ -72,7 +75,7 @@ function defaultValue(field) {
   }
   if (field.type === "variable") return app.home.variables.length === 1 ? app.home.variables[0].id : "";
   if (field.type === "place") return app.home.places.length === 1 ? app.home.places[0].id : "";
-  if (field.type === "floors" || field.type === "places") return [];
+  if (["floors", "places", "devices"].includes(field.type)) return [];
   return structuredClone(field.default ?? "");
 }
 
@@ -113,7 +116,7 @@ function addByClick(kind) {
   const place = selected && findTile(selected);
   if (spec(kind).category === "condition") {
     let target = place;
-    while (target && target.tile.kind !== "if") target = target.parent && findTile(target.parent.id);
+    while (target && !target.tile.conditions) target = target.parent && findTile(target.parent.id);
     if (target) {
       insert(target.tile.conditions, target.tile.conditions.length, tile);
     } else {
@@ -204,10 +207,28 @@ function fieldControl(tile, field) {
   const value = tile.params[field.name];
   const common = { "data-field": field.name };
   switch (field.type) {
-    case "device":
-      return choice(tile, field, app.home.devices.filter((d) => field.deviceTypes.includes(d.type))
-        .map((d) => [d.id, d.label || `bez nazwy (${d.address}, ${d.number})`]),
-      `wybierz: ${field.deviceTypes.map((t) => app.catalog.deviceTypes[t].label.toLowerCase()).join(" lub ")}`);
+    case "device": {
+      const fitting = app.home.devices.filter((d) => field.deviceTypes.includes(d.type));
+      const list = deviceSelect(app, fitting, value,
+        `wybierz: ${field.deviceTypes.map((t) => app.catalog.deviceTypes[t].label.toLowerCase()).join(" lub ")}`,
+        (id) => setParam(tile, field.name, id, true), common);
+      if (fitting.length < MANY_DEVICES) return list;
+      return el("span", { class: "device-choice" }, list, el("button", {
+        class: "tool", title: "Szukaj urządzenia",
+        onclick: () => pickDevices(app, { devices: fitting, selected: [value], multiple: false,
+          done: ([id]) => { if (id) setParam(tile, field.name, id, true); } }),
+      }, "⌕"));
+    }
+    case "devices": {
+      const fitting = app.home.devices.filter((d) => field.deviceTypes.includes(d.type));
+      const names = fitting.filter((d) => value.includes(d.id)).map(deviceName);
+      return el("button", {
+        ...common, class: "button many", title: names.join(", ") || null,
+        onclick: () => pickDevices(app, { devices: fitting, selected: value, multiple: true,
+          done: (ids) => setParam(tile, field.name, ids, true) }),
+      }, names.length ? `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` i ${names.length - 3} więcej` : ""}`
+        : "wybierz urządzenia");
+    }
     case "variable":
       return choice(tile, field, app.home.variables.map((v) => [v.id, v.label || `nr ${v.slot}`]), "wybierz zmienną");
     case "place":
@@ -294,6 +315,7 @@ function tileNode(tile) {
     el("div", { class: "tools" },
       tool("⧉", "Duplikuj", () => duplicate(tile.id)),
       tool("✕", "Usuń", () => removeTile(tile.id)))),
+  definition.hint ? el("p", { class: "hint tile-hint" }, definition.hint) : "",
   el("div", { class: "messages" }));
 
   if (definition.containers.includes("conditions")) {
@@ -302,7 +324,7 @@ function tileNode(tile) {
   }
   if (definition.containers.includes("then")) {
     node.append(el("div", { class: "branch" },
-      tile.kind === "if" ? el("h4", {}, "to") : null, listNode(tile, "then", "Przeciągnij tu działanie")));
+      tile.conditions ? el("h4", {}, tile.kind === "if" ? "to" : "powtarzaj") : null, listNode(tile, "then", "Przeciągnij tu działanie")));
   }
   if (definition.containers.includes("else")) {
     node.append(el("div", { class: "branch" },
@@ -434,18 +456,31 @@ function editBlock(block) {
 function renderPalette() {
   const wanted = filter.trim().toLowerCase();
   const groups = new Map([["Własne", []]]);
+  const names = [...new Set(["Własne", ...allSpecs(app).map((t) => t.group)])];
+  const picked = prefs.groups.filter((name) => names.includes(name));
+  const toggle = (next) => { prefs.groups = next; savePrefs(); renderPalette(); };
+  nodes.groups.replaceChildren(
+    el("button", { class: picked.length ? "chip" : "chip on", onclick: () => toggle([]) }, "Wszystkie"),
+    ...names.map((name) => el("button", {
+      class: picked.includes(name) ? "chip on" : "chip",
+      "aria-pressed": String(picked.includes(name)),
+      onclick: () => toggle(picked.includes(name) ? picked.filter((n) => n !== name) : [...picked, name]),
+    }, name)));
+  const shown = (name) => !picked.length || picked.includes(name);
   for (const tile of allSpecs(app)) {
-    if (wanted && !`${tile.title} ${tile.group}`.toLowerCase().includes(wanted)) continue;
+    if (!shown(tile.group)) continue;
+    if (wanted && !`${tile.title} ${tile.group} ${tile.sentence} ${tile.hint || ""}`.toLowerCase().includes(wanted)) continue;
     if (!groups.has(tile.group)) groups.set(tile.group, []);
     groups.get(tile.group).push(tile);
   }
   const stock = (tile) => el("button", {
     class: `stock ${tile.category}`,
     draggable: "true",
+    title: tile.hint || null,
     ondragstart: (event) => { dragged = { kind: tile.kind }; event.dataTransfer.setData("text/plain", tile.kind); },
     onclick: () => addByClick(tile.kind),
   }, tile.title);
-  nodes.tiles.replaceChildren(...[...groups].map(([name, tiles]) => el("section", {},
+  nodes.tiles.replaceChildren(...[...groups].filter(([name]) => shown(name)).map(([name, tiles]) => el("section", {},
     el("h3", {}, name),
     tiles.map((tile) => (tile.block
       ? el("div", { class: "own" }, stock(tile),
@@ -487,6 +522,30 @@ function addScript(name, template) {
   app.render();
 }
 
+// Shows or hides a panel without redrawing the page.
+function panelButton(label, key) {
+  const button = el("button", { class: "button", onclick: () => {
+    prefs[key] = !prefs[key];
+    savePrefs();
+    draw();
+    layout();
+  } });
+  function draw() {
+    button.textContent = `${prefs[key] ? "Pokaż" : "Ukryj"} ${label.toLowerCase()}`;
+    button.setAttribute("aria-pressed", String(!prefs[key]));
+  }
+  draw();
+  return button;
+}
+
+function layout() {
+  nodes.workbench.classList.toggle("no-code", prefs.codeHidden);
+  nodes.code.hidden = prefs.codeHidden;
+  nodes.codeBar.hidden = prefs.codeHidden;
+  simulator.node.hidden = prefs.simHidden;
+  nodes.simBar.hidden = prefs.simHidden;
+}
+
 function scriptBar() {
   const current = script();
   const templates = [["", "Z szablonu…"], ...app.catalog.templates.map((t, i) => [i, t.name])];
@@ -511,6 +570,8 @@ function scriptBar() {
       }),
       el("button", { class: "button quiet", title: "Ctrl+Z", onclick: () => travel("undo", "redo") }, "Cofnij"),
       el("button", { class: "button quiet", title: "Ctrl+Y", onclick: () => travel("redo", "undo") }, "Ponów"),
+      panelButton("Kod", "codeHidden"),
+      panelButton("Symulator", "simHidden"),
       el("button", {
         class: "button quiet",
         onclick: () => confirmDialog("Usunąć skrypt?", `„${current.name}” zniknie razem z kafelkami.`, "Usuń skrypt", () => {
@@ -541,6 +602,7 @@ export function renderEditor(root, application) {
   }
 
   nodes.tiles = el("div", { class: "stock-list" });
+  nodes.groups = el("div", { class: "chips group-filter" });
   nodes.rail = el("div", { class: "rail", onclick: () => { selected = null; markSelected(); } });
   codePanel ??= createCodePanel(() => app, lightTile, scheduleGenerate);
   nodes.code = codePanel.node;
@@ -550,9 +612,18 @@ export function renderEditor(root, application) {
       type: "search", placeholder: "Szukaj kafelka", value: filter,
       oninput: (e) => { filter = e.target.value; renderPalette(); },
     }),
-    nodes.tiles);
+    nodes.groups, nodes.tiles);
   simulator ??= createSimulator(() => app);
-  root.replaceChildren(scriptBar(), el("div", { class: "workbench" }, palette, nodes.rail, nodes.code), simulator.node);
+  nodes.workbench = el("div", { class: "workbench" });
+  const paletteBar = resizer({ target: nodes.workbench, name: "palette", axis: "x", direction: 1, min: 160,
+    max: () => window.innerWidth * 0.4, title: "Szerokość listy kafelków" });
+  nodes.codeBar = resizer({ target: nodes.workbench, name: "code", axis: "x", direction: -1, min: 260,
+    max: () => window.innerWidth * 0.6, title: "Szerokość podglądu kodu" });
+  nodes.simBar = resizer({ target: simulator.node, name: "simulator", axis: "y", direction: -1, min: 110,
+    max: () => window.innerHeight * 0.6, title: "Wysokość symulatora" });
+  nodes.workbench.append(palette, paletteBar, nodes.rail, nodes.codeBar, nodes.code);
+  root.replaceChildren(scriptBar(), nodes.workbench, nodes.simBar, simulator.node);
+  layout();
   renderPalette();
   renderRail();
   generate();

@@ -1,0 +1,91 @@
+// Finding devices among many: shared matching, a list grouped by room and a searchable popup.
+import { dialog, el, selectBox } from "./ui.js";
+
+export const NO_ROOM = "-";
+
+export const roomOf = (home, device) => home.places.find((p) => p.id === device.placeId) || null;
+export const deviceName = (device) => device.label || `bez nazwy (${device.address}, ${device.number})`;
+
+const plain = (text) => String(text).toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/ł/g, "l");
+
+// Every word has to be found in the name, room, type or address ("41,16").
+export function matches(app, device, { text = "", room = "", type = "" }) {
+  const place = roomOf(app.home, device);
+  if (room && (place ? place.id : NO_ROOM) !== room) return false;
+  if (type && device.type !== type) return false;
+  const hay = plain([device.label, place?.label || "", app.catalog.deviceTypes[device.type].label,
+    `${device.address},${device.number}`, device.zone || ""].join(" "));
+  return plain(text).split(/\s+/).every((word) => hay.includes(word));
+}
+
+// [{ id, label, devices }] in the order of rooms, those without a room last, empty ones left out.
+export function byRoom(home, devices) {
+  const rooms = [...home.places.map((p) => ({ id: p.id, label: p.label || "bez nazwy" })),
+    { id: NO_ROOM, label: "Bez pomieszczenia" }];
+  return rooms.map((room) => ({
+    ...room, devices: devices.filter((d) => (roomOf(home, d)?.id ?? NO_ROOM) === room.id),
+  })).filter((room) => room.devices.length);
+}
+
+export const roomFilterOptions = (home) => [["", "wszystkie pomieszczenia"],
+  ...home.places.map((p) => [p.id, p.label || "bez nazwy"]), [NO_ROOM, "bez pomieszczenia"]];
+
+export function deviceSelect(app, devices, selected, placeholder, onPick, attributes) {
+  const rooms = byRoom(app.home, devices);
+  const ids = ["", ...rooms.flatMap((room) => room.devices.map((d) => d.id))];
+  const option = (d) => el("option", { value: d.id, selected: d.id === selected }, deviceName(d));
+  return el("select", { ...attributes, onchange: (e) => onPick(ids[e.target.selectedIndex]) },
+    el("option", { value: "" }, placeholder),
+    rooms.map((room) => el("optgroup", { label: room.label }, room.devices.map(option))));
+}
+
+// Popup with a search box and a room filter. Calls done with a list of ids.
+export function pickDevices(app, { devices, selected, multiple, done }) {
+  const chosen = new Set(selected);
+  const filter = { text: "", room: "" };
+  const list = el("div", { class: "scroll pick-list" });
+  const count = el("small", {});
+
+  function draw() {
+    const visible = devices.filter((d) => matches(app, d, filter));
+    const shown = byRoom(app.home, visible);
+    const row = (device) => el("label", { class: "pick-row" },
+      el("input", {
+        type: multiple ? "checkbox" : "radio", name: "picked", checked: chosen.has(device.id), value: device.id,
+        onchange: (e) => {
+          if (!multiple) chosen.clear();
+          if (e.target.checked) chosen.add(device.id);
+          else chosen.delete(device.id);
+          tell();
+        },
+      }),
+      el("span", {}, deviceName(device)),
+      el("small", {}, app.catalog.deviceTypes[device.type].label));
+    list.replaceChildren(...(shown.length ? shown.map((room) => el("section", {},
+      el("div", { class: "pick-room" }, el("h4", {}, room.label), multiple ? el("button", {
+        class: "button quiet",
+        onclick: () => {
+          const all = room.devices.every((d) => chosen.has(d.id));
+          for (const d of room.devices) { if (all) chosen.delete(d.id); else chosen.add(d.id); }
+          draw();
+        },
+      }, "Zaznacz lub odznacz pokój") : null),
+      room.devices.map(row))) : [el("p", { class: "empty" }, "Nic nie pasuje do filtra.")]));
+    tell();
+  }
+  function tell() {
+    count.textContent = multiple ? `Wybrane: ${chosen.size}` : "";
+  }
+
+  const search = el("input", { type: "search", placeholder: "Szukaj po nazwie, pokoju, typie, adresie",
+    oninput: (e) => { filter.text = e.target.value; draw(); } });
+  draw();
+  dialog(multiple ? "Wybierz urządzenia" : "Wybierz urządzenie", el("div", { class: "form" },
+    el("div", { class: "filters" }, search,
+      selectBox(roomFilterOptions(app.home), "", (room) => { filter.room = room; draw(); })), list, count), [
+    { label: "Anuluj", run: () => true },
+    // In the order of the list, so the script does not depend on the order of clicking.
+    { label: "Wybierz", primary: true, run: () => { done(devices.filter((d) => chosen.has(d.id)).map((d) => d.id)); } },
+  ]);
+  search.focus();
+}

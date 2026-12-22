@@ -4,6 +4,7 @@ The output sticks to old JavaScript (var, if, plain numbers) because the engine
 version on the module is not documented.
 """
 import json
+import math
 import re
 import unicodedata
 
@@ -24,6 +25,7 @@ _ALL_LEVELS_OR_ROOMS = "0xFFFFFFFE"
 _ALL_SUBGROUPS = "0xFF"
 _FIELD = re.compile(r"\{(\w+)\}")
 _WEEKDAYS = ((1, "pn"), (2, "wt"), (3, "śr"), (4, "cz"), (5, "pt"), (6, "so"), (0, "nd"))
+_MONTH_STARTS = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 366)  # days of the year, from 0
 _LONGEST_TEXT = 60  # of a user text quoted in a comment
 
 
@@ -106,6 +108,9 @@ class _Script:
         suffix = "_file" if var["persistent"] else ""
         return var, f"get_global{suffix}", f"set_global{suffix}"
 
+    def targets(self, params):
+        return [self.target({"device": device_id}) for device_id in params["devices"]]
+
     # -- blocks written by the user
 
     def _value(self, param, value, part):
@@ -157,6 +162,14 @@ class _Script:
             return f"get_wday() >= {days[0]} && get_wday() <= {days[-1]}"
         return " || ".join(f"get_wday() == {day}" for day in days)
 
+    def if_months(self, p):
+        first, after = _MONTH_STARTS[p["start"] - 1], _MONTH_STARTS[p["end"]]
+        joiner = "&&" if p["start"] <= p["end"] else "||"
+        return f"get_yday() >= {first} {joiner} get_yday() < {after}"
+
+    def if_chance(self, p):
+        return f"Math.randInt(1, 100) <= {js_number(p['percent'])}"
+
     def if_daylight(self, p):
         return f"get_light() == {p['light']}"
 
@@ -205,6 +218,19 @@ class _Script:
     def if_heat_state(self, p):
         return self._device_read("get_heat", p, "==", p["state"])
 
+    def if_water_state(self, p):
+        return self._device_read("get_water", p, "==", p["state"])
+
+    def if_many_state(self, p):
+        functions = {"output": "get_output", "heating": "get_heat", "watering": "get_water", "dimmer": "get_dimmer"}
+        parts = []
+        for device_id in p["devices"]:
+            kind = self.item("devices", device_id)["type"]
+            # A dimmer reports its level, everything else 0 or 1.
+            operator, value = (">", 0) if kind == "dimmer" and p["state"] else ("==", p["state"])
+            parts.append(self._device_read(functions[kind], {"device": device_id}, operator, value))
+        return (" || " if p["match"] == "any" else " && ").join(parts)
+
     def if_recuperator_gear(self, p):
         return self._device_read("get_recuperator", p, p["op"], p["value"])
 
@@ -233,6 +259,30 @@ class _Script:
     def do_output_for(self, p):
         return [f"set_output_set({self.target(p)}, 0, {js_number(p['seconds'] * 10)}, 0);"]
 
+    def do_output_later(self, p):
+        return [f"set_output_set({self.target(p)}, {js_number(p['delay'] * 10)}, {js_number(p['seconds'] * 10)}, 0);"]
+
+    def _loop(self, times, *body):
+        """Lines repeating the body; a "while" because the manual shows no other loop."""
+        counter = self.name("i")
+        return [f"var {counter} = 0;", f"while ({counter} < {times}) {{", f"  {counter} = {counter} + 1;",
+                *("  " + line for line in body), "}"]
+
+    def do_output_blink(self, p):
+        return self._loop(int(p["count"]) * 2, f"set_output_toggle({self.target(p)});", self._wait(p["pause"]))
+
+    def do_outputs_many(self, p):
+        return [f"set_output_{p['operation']}({target});" for target in self.targets(p)]
+
+    def do_dimmer_step(self, p):
+        level, step = self.name("v"), js_number(p["step"])
+        value = f"Math.min(100, {level} + {step})" if p["direction"] == "up" else f"Math.max(0, {level} - {step})"
+        return [f"var {level} = get_dimmer({self.target(p)});", f"if ({level} != {_DEVICE_ERROR}) {{",
+                f"  set_dimmer_set({self.target(p)}, {value}, {js_number(p['fade'] * 100)});", "}"]
+
+    def do_dimmer_wave(self, p):
+        return [f"set_dimmer_wave({self.target(p)}, {max(1, round(p['period'] / 0.23))});"]
+
     def do_dimmer_set(self, p):
         return [f"set_dimmer_set({self.target(p)}, {js_number(p['value'])}, {js_number(p['fade'] * 100)});"]
 
@@ -259,6 +309,56 @@ class _Script:
 
     def do_roller_stop(self, p):
         return [f"set_roller_stop({self.target(p)});"]
+
+    def do_roller_position(self, p):
+        """Drives to a known end, then the other way for a part of the travel time."""
+        opening, targets = p["value"], self.targets(p)
+        if opening in (0, 100):
+            return [f"set_roller_{'up' if opening else 'down'}({target});" for target in targets]
+        from_top = p["start"] == "up" or (p["start"] == "near" and opening > 50)
+        end, there, back = (4, "up", "down") if from_top else (5, "down", "up")
+        rollers = [self.item("devices", device_id) for device_id in p["devices"]]
+        lines = []
+        for target in targets:
+            lines += [f"if (get_roller({target}) != {end}) {{", f"  set_roller_{there}({target});", "}"]
+
+        travelling = " || ".join(f"get_roller({target}) != {end}" for target in targets)
+        if len(targets) > 1:
+            travelling = f"({travelling})"
+        waited = self.name("w")
+        limit = math.ceil(max(roller[f"travel{there.title()}"] for roller in rollers)) + 5
+        lines += [f"var {waited} = 0;", f"while ({travelling} && {waited} < {limit}) {{", "  sleep(1);",
+                  f"  {waited} = {waited} + 1;", "}", "sleep(1);"]
+
+        share = 100 - opening if from_top else opening
+        lines += [f"set_roller_{back}({target});" for target in targets]
+        passed = 0
+        # percent of seconds, in milliseconds
+        for run, target in sorted((round(roller[f"travel{back.title()}"] * share * 10), target)
+                                  for roller, target in zip(rollers, targets)):
+            if run > passed:
+                lines.append(f"msleep({run - passed});")
+                passed = run
+            lines.append(f"set_roller_stop({target});")
+        return lines
+
+    def do_roller_vent(self, p):
+        target = self.target(p)
+        lines = [f"set_roller_up({target});", self._wait(p["seconds"]), f"set_roller_stop({target});"]
+        if not p["only"]:
+            return lines
+        return [f"if (get_roller({target}) == 5) {{", *("  " + line for line in lines), "}"]
+
+    def do_roller_tilt(self, p):
+        target = self.target(p)
+        return self._loop(int(p["count"]), f"set_roller_{p['direction']}({target});", f"msleep({int(p['pulse'])});",
+                          f"set_roller_stop({target});", "msleep(100);")
+
+    def do_roller_button(self, p):
+        return [f"set_roller_{p['mode']}({self.target(p)});"]
+
+    def do_rollers_many(self, p):
+        return [f"set_roller_{p['move']}({target});" for target in self.targets(p)]
 
     def do_heat_profile(self, p):
         return [f"set_heatprofile({self.target(p)}, {p['profile']});"]
@@ -347,11 +447,20 @@ class _Script:
     def do_custom(self, p):
         return p["code"].replace("\r\n", "\n").rstrip().split("\n")
 
-    def do_sleep(self, p):
-        seconds = p["seconds"]
+    @staticmethod
+    def _wait(seconds):
         if float(seconds).is_integer():
-            return [f"sleep({int(seconds)});"]
-        return [f"msleep({js_number(seconds * 1000)});"]
+            return f"sleep({int(seconds)});"
+        return f"msleep({js_number(seconds * 1000)});"
+
+    def do_sleep(self, p):
+        return [self._wait(p["seconds"])]
+
+    def do_sleep_random(self, p):
+        return [f"sleep(Math.randInt({int(p['low'])}, {int(p['high'])}));"]
+
+    def do_log(self, p):
+        return [f"printstr({js_string(p['message'])});"]
 
     def do_stop(self, p):
         return ["return;"]
@@ -372,6 +481,9 @@ class _Script:
         kind = field["type"]
         if kind == "device":
             return self.item("devices", value)["label"]
+        if kind == "devices":
+            names = [self.item("devices", device_id)["label"] for device_id in value]
+            return ", ".join(names) if len(names) < 5 else f"{', '.join(names[:3])} i {len(names) - 3} innych"
         if kind == "variable":
             return self.item("variables", value)["label"]
         if kind == "place":
@@ -410,17 +522,20 @@ class _Script:
         """In the full mode puts a line saying what the tile does above its code."""
         if self.comments != "full":
             return
-        if tile["kind"] == "if":
+        if tile["kind"] in ("if", "while"):
             joiner = " ORAZ " if tile["params"]["match"] == "all" else " LUB "
-            text = "Jeżeli: " + joiner.join(self.sentence(c) for c in tile["conditions"])
+            text = joiner.join(self.sentence(c) for c in tile["conditions"])
+            text = (f"Jeżeli: {text}" if tile["kind"] == "if"
+                    else f"Powtarzaj najwyżej {tile['params']['limit']} razy, dopóki: {text}")
         else:
             text = self.sentence(tile)
         self.add(f"// {ascii_comment(text)}", tile.get("id"))
 
     def comment_for(self, tile):
-        if self.comments != "names" or "device" not in tile["params"]:
+        field = next((f for f in self.specs[tile["kind"]]["fields"] if f["name"] in ("device", "devices")), None)
+        if self.comments != "names" or not field:
             return ""
-        label = ascii_comment(self.device(tile["params"])["label"])
+        label = ascii_comment(self._spoken(field, tile["params"][field["name"]]))
         return f" // {label}" if label else ""
 
     def tile(self, tile, broken):
@@ -450,6 +565,35 @@ class _Script:
             self.depth -= 1
             self.nested(tile.get("then"), broken)
             self.add("}", tile_id)
+        elif kind == "repeat":
+            counter = self.name("i")
+            self.add(f"var {counter} = 0;", tile_id)
+            self.add(f"while ({counter} < {int(tile['params']['count'])}) {{", tile_id)
+            self.add(f"  {counter} = {counter} + 1;", tile_id)
+            self.nested(tile.get("then"), broken)
+            self.add("}", tile_id)
+        elif kind == "while":
+            # The conditions are read inside, so that every round sees fresh values.
+            counter, again = self.name("i"), self.name("g")
+            self.add(f"var {counter} = 0;", tile_id)
+            self.add(f"var {again} = 1;", tile_id)
+            self.add(f"while ({again} == 1 && {counter} < {int(tile['params']['limit'])}) {{", tile_id)
+            self.depth += 1
+            self.add(f"{counter} = {counter} + 1;", tile_id)
+            self.add(f"{again} = 0;", tile_id)
+            self.tile_if(tile, broken, f"{again} = 1;")
+            self.depth -= 1
+            self.add("}", tile_id)
+        elif kind == "hold":
+            # A newer run, or the script on release, changes the variable while this one waits.
+            var, getter, setter = self.global_functions(tile["params"])
+            slot, token = int(var["slot"]), self.name("h")
+            self.add(f"var {token} = Math.randInt(1, 999999999);", tile_id)
+            self.add(f"{setter}({slot}, {token});", tile_id)
+            self.add(self._wait(tile["params"]["seconds"]), tile_id)
+            self.add(f"if ({getter}({slot}) == {token}) {{", tile_id)
+            self.nested(tile.get("then"), broken)
+            self.add("}", tile_id)
         elif kind in self.blocks:
             label = ascii_comment(self.blocks[kind]["name"])
             if self.comments == "names" and label:
@@ -462,8 +606,11 @@ class _Script:
             for statement in statements:
                 self.add(statement, tile_id)
 
-    def tile_if(self, tile, broken):
-        """Skips the whole tile, "else" included, when any reading fails."""
+    def tile_if(self, tile, broken, first=None):
+        """Skips the whole tile, "else" included, when any reading fails.
+
+        first: a statement to put before the tiles that run when the conditions hold.
+        """
         tile_id = tile.get("id")
         self.reads = []
         expressions = [self.condition(c) for c in tile["conditions"]]
@@ -479,6 +626,8 @@ class _Script:
             self.add(f"if ({guard}) {{", tile_id)
             self.depth += 1
         self.add(f"if ({joiner.join(expressions)}) {{", tile_id)
+        if first:
+            self.add("  " + first, tile_id)
         self.nested(tile.get("then"), broken)
         if tile.get("else"):
             self.add("} else {", tile_id)
