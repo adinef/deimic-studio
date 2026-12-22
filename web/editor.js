@@ -10,6 +10,8 @@ import { confirmDialog, el, newId, selectBox } from "./ui.js";
 
 const WEEKDAYS = [[1, "pn"], [2, "wt"], [3, "śr"], [4, "cz"], [5, "pt"], [6, "so"], [0, "nd"]];
 const BODY = ["logic", "action"];
+const CATEGORIES = [["logic", "Logika", "Steruje przebiegiem skryptu"], ["condition", "Warunki", "Sprawdzają, wchodzą do „Jeżeli”"],
+  ["action", "Polecenia", "Coś robią"]];
 const MANY_DEVICES = 12; // from here on a tile also offers the searchable popup
 
 let app;
@@ -319,7 +321,7 @@ function tileNode(tile) {
   el("div", { class: "messages" }));
 
   if (definition.containers.includes("conditions")) {
-    node.append(el("div", { class: "branch conditions" },
+    node.append(el("div", { class: "branch conditions" }, el("h4", {}, "warunki"),
       listNode(tile, "conditions", "Przeciągnij tu warunek")));
   }
   if (definition.containers.includes("then")) {
@@ -455,24 +457,21 @@ function editBlock(block) {
 
 function renderPalette() {
   const wanted = filter.trim().toLowerCase();
-  const groups = new Map([["Własne", []]]);
-  const names = [...new Set(["Własne", ...allSpecs(app).map((t) => t.group)])];
+  const all = allSpecs(app);
+  const categories = new Map([["Własne", ""], ...all.filter((t) => !t.block).map((t) => [t.group, t.category])]);
+  const names = [...categories.keys()];
   const picked = prefs.groups.filter((name) => names.includes(name));
   const toggle = (next) => { prefs.groups = next; savePrefs(); renderPalette(); };
   nodes.groups.replaceChildren(
     el("button", { class: picked.length ? "chip" : "chip on", onclick: () => toggle([]) }, "Wszystkie"),
     ...names.map((name) => el("button", {
-      class: picked.includes(name) ? "chip on" : "chip",
+      class: `chip ${categories.get(name)}${picked.includes(name) ? " on" : ""}`,
       "aria-pressed": String(picked.includes(name)),
       onclick: () => toggle(picked.includes(name) ? picked.filter((n) => n !== name) : [...picked, name]),
     }, name)));
-  const shown = (name) => !picked.length || picked.includes(name);
-  for (const tile of allSpecs(app)) {
-    if (!shown(tile.group)) continue;
-    if (wanted && !`${tile.title} ${tile.group} ${tile.sentence} ${tile.hint || ""}`.toLowerCase().includes(wanted)) continue;
-    if (!groups.has(tile.group)) groups.set(tile.group, []);
-    groups.get(tile.group).push(tile);
-  }
+
+  const visible = all.filter((tile) => (!picked.length || picked.includes(tile.group))
+    && (!wanted || `${tile.title} ${tile.group} ${tile.sentence} ${tile.hint || ""}`.toLowerCase().includes(wanted)));
   const stock = (tile) => el("button", {
     class: `stock ${tile.category}`,
     draggable: "true",
@@ -480,13 +479,33 @@ function renderPalette() {
     ondragstart: (event) => { dragged = { kind: tile.kind }; event.dataTransfer.setData("text/plain", tile.kind); },
     onclick: () => addByClick(tile.kind),
   }, tile.title);
-  nodes.tiles.replaceChildren(...[...groups].filter(([name]) => shown(name)).map(([name, tiles]) => el("section", {},
-    el("h3", {}, name),
-    tiles.map((tile) => (tile.block
-      ? el("div", { class: "own" }, stock(tile),
-        el("button", { class: "tool", title: "Edytuj blok", onclick: () => editBlock(tile.block) }, "✎"))
-      : stock(tile))),
-    name === "Własne" ? el("button", { class: "button new-block", onclick: () => editBlock(null) }, "Nowy blok") : null)));
+  const entry = (tile) => (tile.block
+    ? el("div", { class: "own" }, stock(tile),
+      el("button", { class: "tool", title: "Edytuj blok", onclick: () => editBlock(tile.block) }, "✎"))
+    : stock(tile));
+
+  const sections = CATEGORIES.map(([category, title, about]) => {
+    const tiles = visible.filter((tile) => tile.category === category);
+    if (!tiles.length) return null;
+    // What was asked for is always shown, folded or not.
+    const open = Boolean(wanted) || picked.length > 0 || !prefs.folded.includes(category);
+    const groups = [...new Set(tiles.map((tile) => tile.group))];
+    return el("section", { class: `category ${category}` },
+      el("button", {
+        class: "category-head", "aria-expanded": String(open), title: about,
+        onclick: () => {
+          prefs.folded = open ? [...prefs.folded, category] : prefs.folded.filter((c) => c !== category);
+          savePrefs();
+          renderPalette();
+        },
+      }, el("span", {}, open ? "▾" : "▸"), el("h3", {}, title), el("small", {}, String(tiles.length))),
+      open ? groups.map((group) => [
+        groups.length > 1 || category === "action" ? el("h4", {}, group) : null,
+        ...tiles.filter((tile) => tile.group === group).map(entry)]).flat() : null);
+  }).filter(Boolean);
+  nodes.tiles.replaceChildren(
+    ...(sections.length ? sections : [el("p", { class: "empty" }, "Nic nie pasuje do filtra.")]),
+    el("button", { class: "button new-block", onclick: () => editBlock(null) }, "Nowy własny blok"));
 }
 
 // Redraw after a structural change.
@@ -522,28 +541,20 @@ function addScript(name, template) {
   app.render();
 }
 
-// Shows or hides a panel without redrawing the page.
-function panelButton(label, key) {
-  const button = el("button", { class: "button", onclick: () => {
-    prefs[key] = !prefs[key];
-    savePrefs();
-    draw();
-    layout();
-  } });
-  function draw() {
-    button.textContent = `${prefs[key] ? "Pokaż" : "Ukryj"} ${label.toLowerCase()}`;
-    button.setAttribute("aria-pressed", String(!prefs[key]));
-  }
-  draw();
-  return button;
+function togglePanel(key) {
+  prefs[key] = !prefs[key];
+  savePrefs();
+  layout();
 }
 
 function layout() {
   nodes.workbench.classList.toggle("no-code", prefs.codeHidden);
   nodes.code.hidden = prefs.codeHidden;
   nodes.codeBar.hidden = prefs.codeHidden;
+  nodes.codeTab.hidden = !prefs.codeHidden;
   simulator.node.hidden = prefs.simHidden;
   nodes.simBar.hidden = prefs.simHidden;
+  nodes.simTab.hidden = !prefs.simHidden;
 }
 
 function scriptBar() {
@@ -570,8 +581,6 @@ function scriptBar() {
       }),
       el("button", { class: "button quiet", title: "Ctrl+Z", onclick: () => travel("undo", "redo") }, "Cofnij"),
       el("button", { class: "button quiet", title: "Ctrl+Y", onclick: () => travel("redo", "undo") }, "Ponów"),
-      panelButton("Kod", "codeHidden"),
-      panelButton("Symulator", "simHidden"),
       el("button", {
         class: "button quiet",
         onclick: () => confirmDialog("Usunąć skrypt?", `„${current.name}” zniknie razem z kafelkami.`, "Usuń skrypt", () => {
@@ -604,7 +613,7 @@ export function renderEditor(root, application) {
   nodes.tiles = el("div", { class: "stock-list" });
   nodes.groups = el("div", { class: "chips group-filter" });
   nodes.rail = el("div", { class: "rail", onclick: () => { selected = null; markSelected(); } });
-  codePanel ??= createCodePanel(() => app, lightTile, scheduleGenerate);
+  codePanel ??= createCodePanel(() => app, lightTile, scheduleGenerate, () => togglePanel("codeHidden"));
   nodes.code = codePanel.node;
   codePanel.clear();
   const palette = el("aside", { class: "palette" },
@@ -613,7 +622,7 @@ export function renderEditor(root, application) {
       oninput: (e) => { filter = e.target.value; renderPalette(); },
     }),
     nodes.groups, nodes.tiles);
-  simulator ??= createSimulator(() => app);
+  simulator ??= createSimulator(() => app, () => togglePanel("simHidden"));
   nodes.workbench = el("div", { class: "workbench" });
   const paletteBar = resizer({ target: nodes.workbench, name: "palette", axis: "x", direction: 1, min: 160,
     max: () => window.innerWidth * 0.4, title: "Szerokość listy kafelków" });
@@ -621,8 +630,10 @@ export function renderEditor(root, application) {
     max: () => window.innerWidth * 0.6, title: "Szerokość podglądu kodu" });
   nodes.simBar = resizer({ target: simulator.node, name: "simulator", axis: "y", direction: -1, min: 110,
     max: () => window.innerHeight * 0.6, title: "Wysokość symulatora" });
-  nodes.workbench.append(palette, paletteBar, nodes.rail, nodes.codeBar, nodes.code);
-  root.replaceChildren(scriptBar(), nodes.workbench, nodes.simBar, simulator.node);
+  nodes.codeTab = el("button", { class: "side-tab", onclick: () => togglePanel("codeHidden") }, "◂ Pokaż JavaScript");
+  nodes.simTab = el("button", { class: "bottom-tab", onclick: () => togglePanel("simHidden") }, "▴ Pokaż symulator");
+  nodes.workbench.append(palette, paletteBar, nodes.rail, nodes.codeBar, nodes.code, nodes.codeTab);
+  root.replaceChildren(scriptBar(), nodes.workbench, nodes.simBar, simulator.node, nodes.simTab);
   layout();
   renderPalette();
   renderRail();

@@ -1,11 +1,15 @@
 /* A distribution board: the script is a DIN rail, tiles are modules clipped onto it.
-   Wire colours carry meaning: blue asks, brown does, yellow-green reports. */
+   Colours carry meaning: violet steers, blue asks, orange does, yellow-green reports. */
 :root {
   --case: #d7dad8;
   --module: #fafbfa;
   --anthracite: #383e42;
   --blue: #1e6fb0;
-  --brown: #7b4a2d;
+  --brown: #c2560c;
+  --violet: #6a3fa0;
+  --blue-tint: #e3eff9;
+  --brown-tint: #fdeedf;
+  --violet-tint: #eee7f8;
   --earth: #a9b82b;
   --fault: #b3261e;
   --line: #b9bebb;
@@ -117,17 +121,20 @@ td.tick { width: 26px; }
 
 /* script bar */
 .script-bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); flex: none; }
-.script-list { display: flex; gap: 4px; overflow-x: auto; max-width: 32vw; }
+.script-list { display: flex; gap: 4px; overflow-x: auto; max-width: 26vw; }
 .pill { border: 1px solid var(--line); background: transparent; border-radius: 3px; padding: 3px 12px; white-space: nowrap; }
 .pill.on { background: var(--module); border-color: var(--anthracite); }
-.script-bar .name { width: 170px; margin-left: 14px; }
-.script-bar .note { flex: 1; }
+.script-bar .name { width: 150px; margin-left: 8px; }
+.script-bar .note { flex: 1; min-width: 110px; }
+.script-bar { flex-wrap: wrap; }
+.script-bar > select { width: 130px; }
+.script-bar .button.quiet { padding: 4px 9px; }
 .welcome { margin: 12vh auto; max-width: 520px; text-align: center; }
 
 /* workbench */
 .workbench { flex: 1; min-height: 0; display: grid;
   grid-template-columns: var(--palette, 230px) 6px minmax(300px, 1fr) 6px var(--code, max(320px, 30vw)); }
-.workbench.no-code { grid-template-columns: var(--palette, 230px) 6px minmax(300px, 1fr); }
+.workbench.no-code { grid-template-columns: var(--palette, 230px) 6px minmax(300px, 1fr) 34px; }
 .resizer { background: var(--line); touch-action: none; }
 .resizer.vertical { cursor: col-resize; }
 .resizer.horizontal { cursor: row-resize; flex: none; height: 6px; }
@@ -141,7 +148,20 @@ td.tick { width: 26px; }
 .many.invalid { border-color: var(--fault); }
 .palette { overflow: auto; padding: 10px; }
 .palette input { width: 100%; margin-bottom: 8px; }
-.palette h3 { margin: 12px 0 5px; }
+.palette h4 { margin: 8px 0 4px; }
+.category { margin-top: 10px; padding: 0 8px 6px; border-radius: 4px; border: 1px solid var(--tone); background: var(--tint); }
+.category, .chip, .stock, .module { --tone: var(--brown); --tint: var(--brown-tint); }
+.category.condition, .chip.condition, .stock.condition, .module.condition { --tone: var(--blue); --tint: var(--blue-tint); }
+.category.logic, .chip.logic, .stock.logic, .module.logic { --tone: var(--violet); --tint: var(--violet-tint); }
+.category-head { display: flex; align-items: center; gap: 7px; width: calc(100% + 16px); margin: 0 -8px 6px; padding: 5px 9px;
+  border: 0; background: var(--tone); color: #fff; text-align: left; position: sticky; top: -10px; z-index: 1; }
+.category-head[aria-expanded="false"] { margin-bottom: -6px; }
+.category-head small { margin-left: auto; color: #fff; }
+.side-tab { writing-mode: vertical-rl; border: 0; border-left: 1px solid var(--line); background: var(--module); padding: 12px 4px; }
+.bottom-tab { flex: none; border: 0; background: var(--anthracite); color: #fff; padding: 5px 14px; text-align: left; }
+.side-tab:hover { background: #e3e6e4; }
+.bottom-tab:hover { background: #50585d; }
+.sim-hide { margin-left: auto; }
 .stock {
   display: block;
   width: 100%;
@@ -150,12 +170,10 @@ td.tick { width: 26px; }
   padding: 5px 9px;
   background: var(--module);
   border: 1px solid var(--line);
-  border-left: 5px solid var(--brown);
+  border-left: 5px solid var(--tone);
   border-radius: 2px;
 }
-.stock.condition { border-left-color: var(--blue); }
-.stock.logic { border-left-color: var(--anthracite); }
-.stock:hover { border-color: var(--anthracite); }
+.stock:hover { border-color: var(--tone); }
 
 /* the rail */
 .rail { overflow: auto; padding: 16px 16px 80px 0; }
@@ -181,13 +199,11 @@ td.tick { width: 26px; }
   position: relative;
   margin-bottom: 8px;
   padding: 6px 8px;
-  background: var(--module);
+  background: var(--tint);
   border: 1px solid var(--line);
-  border-top: 4px solid var(--brown);
+  border-left: 6px solid var(--tone);
   border-radius: 2px;
 }
-.module.condition { border-top-color: var(--blue); }
-.module.logic { border-top-color: var(--anthracite); background: #eef0ef; }
 .din > .list > .module::before { /* clip onto the rail */
   content: "";
   position: absolute;
@@ -198,7 +214,7 @@ td.tick { width: 26px; }
   background: var(--anthracite);
   border-radius: 2px 0 0 2px;
 }
-.module.selected { border-color: var(--anthracite); border-left-width: 1px; box-shadow: 0 0 0 1px var(--anthracite); }
+.module.selected { box-shadow: 0 0 0 1px var(--anthracite); }
 .module.lit { background: #f3f6d8; }
 .module.faulty { border-color: var(--fault); }
 .module.drop-before { box-shadow: 0 -5px 0 var(--blue); }
@@ -227,6 +243,8 @@ td.tick { width: 26px; }
 .tool:hover { color: var(--anthracite); background: #e3e6e4; }
 .chips { display: inline-flex; flex-wrap: wrap; gap: 3px; }
 .chip { border: 1px solid var(--line); background: #fff; border-radius: 3px; padding: 1px 8px; }
+.chip.logic, .chip.condition, .chip.action { border-color: var(--tone); color: var(--tone); }
+.chip.on.logic, .chip.on.condition, .chip.on.action { background: var(--tone); color: #fff; }
 .chip.on { background: var(--anthracite); border-color: var(--anthracite); color: #fff; }
 
 /* a nested block is a branch off the rail */
@@ -239,7 +257,8 @@ td.tick { width: 26px; }
 
 /* code */
 .code { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 12px; background: var(--module); border-left: 1px solid var(--line); }
-.code-head { display: flex; justify-content: space-between; align-items: baseline; }
+.code-head { display: flex; align-items: center; gap: 10px; }
+.code-head .meter { margin-left: auto; }
 .meter { font-size: 14px; }
 .meter.over { color: var(--fault); font-weight: 700; }
 .bar { height: 4px; background: #e3e6e4; }

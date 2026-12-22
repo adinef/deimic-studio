@@ -11,7 +11,7 @@ function read() {
   }
 }
 
-export const prefs = { codeHidden: false, simHidden: false, groups: [], sizes: {}, ...read() };
+export const prefs = { codeHidden: false, simHidden: false, groups: [], folded: [], sizes: {}, ...read() };
 
 export function savePrefs() {
   try {

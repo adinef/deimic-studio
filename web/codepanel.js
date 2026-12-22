@@ -6,7 +6,7 @@ const VARIANTS = [["full", "z etykietami"], ["plain", "bez etykiet"], ["min", "z
 const COMMENT_MODES = [["full", "pełne opisy nad poleceniami"], ["names", "tylko nazwy urządzeń"]];
 const TOAST_DELAY = 800;
 
-export function createCodePanel(getApp, lightTile, regenerate) {
+export function createCodePanel(getApp, lightTile, regenerate, hide) {
   const node = el("aside", { class: "code" });
   const toast = document.getElementById("limit-toast");
   let view = "full";
@@ -131,7 +131,8 @@ export function createCodePanel(getApp, lightTile, regenerate) {
       el("div", { class: "code-head" },
         el("h3", {}, "JavaScript"),
         el("span", { class: left < 0 ? "meter over" : "meter" },
-          left < 0 ? `${current.length} / ${limit}, o ${-left} za dużo` : `${current.length} / ${limit}, zostało ${left}`)),
+          left < 0 ? `${current.length} / ${limit}, o ${-left} za dużo` : `${current.length} / ${limit}, zostało ${left}`),
+        el("button", { class: "button", title: "Schowaj podgląd JavaScript", onclick: hide }, "Ukryj ▸")),
       el("div", { class: left < 0 ? "bar over" : "bar" },
         el("i", { style: `width:${Math.min(100, (current.length / limit) * 100)}%` })),
       el("pre", { class: view === "min" ? "wrap" : "" }, lines.map((text, index) => el("div", {

@@ -30,8 +30,10 @@ Położenie jest przybliżone, a skrypt czeka, aż rolety staną.
 
 ## Układ okna
 
-Krawędzie między panelami można przeciągać (podwójne kliknięcie przywraca rozmiar). „Ukryj kod”
-i „Ukryj symulator” robią miejsce na kafelki, a przyciski nad paletą pokazują tylko wybrane grupy.
+Krawędzie między panelami można przeciągać (podwójne kliknięcie przywraca rozmiar). „Ukryj”
+w panelu JavaScript i w symulatorze robi miejsce na kafelki; panel wraca przyciskiem na krawędzi okna.
+Fioletowa jest logika, niebieskie warunki, pomarańczowe polecenia. Każdą z tych części palety można
+zwinąć, a przyciski nad nią pokazują tylko wybrane grupy.
 Układ pamięta przeglądarka, nie trafia on do eksportu.
 
 ## Zmiany w urządzeniach

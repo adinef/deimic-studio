@@ -128,11 +128,16 @@ try {
 
   // palette groups, hidden panels, resizing
   one(".group-filter .chip", "Rolety").click();
-  out.groups = all(".stock-list h3").map((n) => n.textContent);
-  one("button", "Ukryj kod").click();
-  one("button", "Ukryj symulator").click();
+  out.groups = all(".stock-list h3, .stock-list h4").map((n) => n.textContent);
+  one(".group-filter .chip", "Wszystkie").click();
+  const commands = () => all(".stock-list .stock.action").length;
+  const before = commands();
+  one(".category.action .category-head").click();
+  out.folded = [before > 20, commands(), all(".stock-list h3").map((n) => n.textContent)];
+  one(".code button", "Ukryj").click();
+  one(".simulator button", "Ukryj").click();
   out.hidden = [one(".code").getBoundingClientRect().width, one(".simulator").getBoundingClientRect().height];
-  one("button", "Pokaż kod").click();
+  one("button", "Pokaż JavaScript").click();
   const wide = one(".palette").getBoundingClientRect().width;
   one(".resizer").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
   out.resized = Math.round(one(".palette").getBoundingClientRect().width - wide);
@@ -242,11 +247,12 @@ class BrowserStoreTests(HostedTestCase):
     def test_hundred_devices_stay_manageable(self):
         out = self.run_page(BIG_HOME_TEST)
         self.assertEqual(out["picked"], ["d1", "d13", "d25", "d37", "d49", "d61", "d73", "d85"])
-        self.assertEqual(out["groups"], ["Rolety"])
+        self.assertEqual(out["groups"], ["Polecenia", "Rolety"])
+        self.assertEqual(out["folded"], [True, 0, ["Logika", "Warunki", "Polecenia"]])
         self.assertEqual(out["hidden"], [0, 0])
         self.assertEqual(out["resized"], 20)
         self.assertEqual((out["prefs"]["groups"], out["prefs"]["codeHidden"], out["prefs"]["simHidden"]),
-                         (["Rolety"], False, True))
+                         ([], False, True))
         self.assertEqual((out["total"], out["homeless"]), (100, 4))
         self.assertGreater(out["words"], 0)
         self.assertLess(out["words"], 100)

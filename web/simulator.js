@@ -18,7 +18,7 @@ const today = () => {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 };
 
-export function createSimulator(getApp) {
+export function createSimulator(getApp, hide) {
   const settings = {
     date: today(), time: "10:00", sunrise: "06:30", sunset: "18:30",
     weather: Object.fromEntries(WEATHER.map(([key, , value]) => [key, value])),
@@ -42,7 +42,8 @@ export function createSimulator(getApp) {
       el("button", {
         class: "button quiet",
         onclick: () => { memory = { globals: {}, files: {} }; note("Wszystkie zmienne wyzerowane"); },
-      }, "Wyczyść pamięć")),
+      }, "Wyczyść pamięć"),
+      el("button", { class: "button quiet sim-hide", title: "Schowaj symulator", onclick: hide }, "Ukryj ▾")),
     inputs, timeline);
 
   function note(text, kind = "quiet") {
