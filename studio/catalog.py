@@ -14,12 +14,16 @@ PLACEHOLDER = re.compile(r"\{\{\s*(\w+)(?:\.(address|number))?\s*\}\}")
 PARAM_TYPES = ("device", "number", "text", "variable")
 
 # address/number: caption of the input in the UI, None when the type does not use it
+# example, about: only where the name alone says too little
 DEVICE_TYPES = {
-    "output": {"label": "Wyjście", "address": "Adres", "number": "Nr wyjścia"},
+    "output": {"label": "Wyjście", "example": "światło, gniazdko", "address": "Adres", "number": "Nr wyjścia",
+               "about": "To, co Deimic włącza i wyłącza: światło, gniazdko, pompa. W symulacji wygląda jak lampa."},
     "dimmer": {"label": "Ściemniacz", "address": "Adres", "number": "Nr kanału"},
     "rgb": {"label": "RGB", "address": "Adres", "number": "Nr kanału"},
     "roller": {"label": "Roleta", "address": "Adres", "number": "Nr rolety"},
-    "input": {"label": "Wejście", "address": "Adres", "number": "Nr wejścia"},
+    "input": {"label": "Wejście", "example": "przycisk, czujnik", "address": "Adres", "number": "Nr wejścia",
+              "about": "To, co daje znać Deimicowi: przycisk, czujnik ruchu. Samo niczego nie włącza, za to może uruchomić "
+                       "skrypt."},
     "heating": {"label": "Ogrzewanie", "address": "Adres", "number": "Nr sekcji"},
     "recuperator": {"label": "Rekuperator", "address": "Adres", "number": "Numer"},
     "climate": {"label": "Klimakonwektor", "address": "Adres", "number": "Numer"},

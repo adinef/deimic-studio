@@ -14,6 +14,7 @@ from pathlib import Path
 
 from studio import catalog, exporter, importer
 from studio.generator import generate
+from studio.i18n import language, tr, tr_all
 from studio.reader import read_script
 from studio.store import EMPTY_HOME, ConflictError, Store, StoreError, check_shape
 from studio.validation import check_block
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 MAX_BODY = 2 * 1024 * 1024
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-        ".css": "text/css; charset=utf-8"}
+        ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8"}
 PAGE_POLICY = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
                "frame-ancestors 'none'")
 # The simulator evaluates the generated code, so it gets no network at all.
@@ -66,6 +67,10 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, status, message):
         self._json({"error": message}, status)
 
+    def _set_language(self):
+        """Every connection has its own thread, so the choice reaches only this request."""
+        language.set("en" if self.headers.get("X-Language") == "en" else "pl")
+
     def _trusted(self):
         """Blocks other web pages (DNS rebinding, cross-site requests)."""
         if self.server.hosted:
@@ -86,7 +91,7 @@ class Handler(BaseHTTPRequestHandler):
     def _body(self):
         """Returns the parsed JSON body, or None after replying with an error."""
         if self.headers.get_content_type() != "application/json":
-            self._refuse(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Oczekiwano JSON")
+            self._refuse(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, tr("Oczekiwano JSON"))
             return None
         try:
             length = int(self.headers.get("Content-Length", ""))
@@ -94,23 +99,24 @@ class Handler(BaseHTTPRequestHandler):
             length = -1
         if not 0 <= length <= MAX_BODY:
             self.close_connection = True
-            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Za duże żądanie")
+            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, tr("Za duże żądanie"))
             return None
         try:
             return json.loads(self.rfile.read(length).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
-            self._error(HTTPStatus.BAD_REQUEST, "Błędny JSON")
+            self._error(HTTPStatus.BAD_REQUEST, tr("Błędny JSON"))
             return None
 
     def do_GET(self):
+        self._set_language()
         if not self._trusted():
-            return self._error(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
+            return self._error(HTTPStatus.FORBIDDEN, tr("Niedozwolony adres"))
         path = self.path.split("?", 1)[0]
         if path == "/api/catalog":
             mode = ({"hosted": True, "emptyHome": EMPTY_HOME} if self.server.hosted
                     else {"defaultScriptsDir": str(exporter.folder_for({}, self.server.root))})
-            return self._json({"tiles": catalog.TILES, "deviceTypes": catalog.DEVICE_TYPES,
-                               "registerTypes": catalog.REGISTER_TYPES, "templates": catalog.TEMPLATES,
+            return self._json({**tr_all({"tiles": catalog.TILES, "deviceTypes": catalog.DEVICE_TYPES,
+                                        "registerTypes": catalog.REGISTER_TYPES, "templates": catalog.TEMPLATES}),
                                "limit": catalog.SCRIPT_LIMIT, **mode})
         if self.server.hosted:
             return self._static(path)
@@ -132,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
         name = "index.html" if path == "/" else path.lstrip("/")
         file = (WEB / name).resolve()
         if file.parent != WEB or file.suffix not in MIME or not file.is_file():
-            return self._error(HTTPStatus.NOT_FOUND, "Nie ma takiej strony")
+            return self._error(HTTPStatus.NOT_FOUND, tr("Nie ma takiej strony"))
         packed = "gzip" in self.headers.get("Accept-Encoding", "")
         body = _packed(file, file.stat().st_mtime_ns) if packed else file.read_bytes()
         policy = WORKER_POLICY if file.name == "sim-worker.js" else PAGE_POLICY
@@ -140,10 +146,11 @@ class Handler(BaseHTTPRequestHandler):
         self._reply(HTTPStatus.OK, body, MIME[file.suffix], policy, library=file.name.startswith("three."))
 
     def do_PUT(self):
+        self._set_language()
         if not self._trusted():
-            return self._refuse(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
+            return self._refuse(HTTPStatus.FORBIDDEN, tr("Niedozwolony adres"))
         if self.server.hosted or self.path != "/api/home":
-            return self._refuse(HTTPStatus.NOT_FOUND, "Nie ma takiego zasobu")
+            return self._refuse(HTTPStatus.NOT_FOUND, tr("Nie ma takiego zasobu"))
         home = self._body()
         if home is None:
             return
@@ -154,13 +161,14 @@ class Handler(BaseHTTPRequestHandler):
         except StoreError as error:
             self._error(HTTPStatus.BAD_REQUEST, str(error))
         except OSError as error:
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"Nie udało się zapisać: {error}")
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, tr("Nie udało się zapisać: {0}", error))
 
     def do_POST(self):
+        self._set_language()
         if not self._trusted():
-            return self._refuse(HTTPStatus.FORBIDDEN, "Niedozwolony adres")
+            return self._refuse(HTTPStatus.FORBIDDEN, tr("Niedozwolony adres"))
         if self.path not in (HOSTED_POSTS if self.server.hosted else LOCAL_POSTS):
-            return self._refuse(HTTPStatus.NOT_FOUND, "Nie ma takiego zasobu")
+            return self._refuse(HTTPStatus.NOT_FOUND, tr("Nie ma takiego zasobu"))
         body = self._body()
         if body is None:
             return
@@ -186,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._json({"devices": importer.find_devices(str(body["code"]), body.get("known", []))})
         except (KeyError, TypeError, ValueError, AttributeError, StopIteration) as error:
-            message = str(error) if isinstance(error, ValueError) else f"Błędne dane: {error!r}"
+            message = str(error) if isinstance(error, ValueError) else tr("Błędne dane: {0}", repr(error))
             self._error(HTTPStatus.BAD_REQUEST, message)
         except StoreError as error:
             self._error(HTTPStatus.BAD_REQUEST, str(error))

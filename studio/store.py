@@ -10,6 +10,7 @@ import threading
 from contextlib import closing
 from pathlib import Path
 
+from studio.i18n import tr
 from studio.catalog import DEVICE_TYPES
 
 EMPTY_HOME = {
@@ -69,11 +70,11 @@ def _whole(value):
 
 def _check_tiles(tiles):
     if not isinstance(tiles, list):
-        raise StoreError("Uszkodzony skrypt: kafelki nie są listą")
+        raise StoreError(tr("Uszkodzony skrypt: kafelki nie są listą"))
     for tile in tiles:
         if not (isinstance(tile, dict) and isinstance(tile.get("id"), str)
                 and isinstance(tile.get("kind"), str) and isinstance(tile.get("params"), dict)):
-            raise StoreError("Uszkodzony skrypt: niepełny kafelek")
+            raise StoreError(tr("Uszkodzony skrypt: niepełny kafelek"))
         for key in ("conditions", "then", "else"):
             _check_tiles(tile.get(key, []))
 
@@ -81,9 +82,9 @@ def _check_tiles(tiles):
 def check_shape(home):
     """Rejects data the application could not work with."""
     if not isinstance(home, dict) or home.get("version") != 1:
-        raise StoreError("Nieznany format pliku z danymi")
+        raise StoreError(tr("Nieznany format pliku z danymi"))
     if not isinstance(home.get("settings"), dict):
-        raise StoreError("Brak sekcji ustawień")
+        raise StoreError(tr("Brak sekcji ustawień"))
     required = {
         "places": ("id", "label", "levelId", "roomId"),
         "devices": ("id", "label", "type", "address", "number"),
@@ -95,30 +96,30 @@ def check_shape(home):
     for section, keys in required.items():
         entries = home.get(section)
         if not isinstance(entries, list):
-            raise StoreError(f"Brak listy: {section}")
+            raise StoreError(tr("Brak listy: {0}", section))
         for entry in entries:
             if not isinstance(entry, dict) or any(key not in entry for key in keys):
-                raise StoreError(f"Niepełny wpis na liście: {section}")
+                raise StoreError(tr("Niepełny wpis na liście: {0}", section))
         ids = [entry["id"] for entry in entries]
         if not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):
-            raise StoreError(f"Powtórzone albo błędne identyfikatory: {section}")
+            raise StoreError(tr("Powtórzone albo błędne identyfikatory: {0}", section))
     for device in home["devices"]:
         if device["type"] not in DEVICE_TYPES or not _whole(device["address"]) or not _whole(device["number"]):
-            raise StoreError(f"Błędne urządzenie: {device['label']}")
+            raise StoreError(tr("Błędne urządzenie: {0}", device['label']))
         for key in ("travelUp", "travelDown"):  # seconds a roller needs from end to end
             seconds = device.get(key)
             if seconds is not None and (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
                                         or not 1 <= seconds <= 600):
-                raise StoreError(f"Czas przejazdu musi być od 1 do 600 s: {device['label']}")
+                raise StoreError(tr("Czas przejazdu musi być od 1 do 600 s: {0}", device['label']))
         floor = device.get("floor")  # only when other than the floor of its room
         if floor is not None and not (_whole(floor) and floor <= 31):
-            raise StoreError(f"Piętro musi być od 0 do 31: {device['label']}")
+            raise StoreError(tr("Piętro musi być od 0 do 31: {0}", device['label']))
     for place in home["places"]:
         if not all(_whole(place[key]) and place[key] <= 31 for key in ("levelId", "roomId")):
-            raise StoreError(f"ID piętra i pokoju muszą być od 0 do 31: {place['label']}")
+            raise StoreError(tr("ID piętra i pokoju muszą być od 0 do 31: {0}", place['label']))
     for var in home["variables"]:
         if not _whole(var["slot"]):
-            raise StoreError(f"Błędny numer zmiennej: {var['label']}")
+            raise StoreError(tr("Błędny numer zmiennej: {0}", var['label']))
     for script in home["scripts"]:
         _check_tiles(script["tiles"])
 
@@ -192,7 +193,7 @@ class Store:
         try:
             home = json.loads(self.legacy.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise StoreError(f"Nie można odczytać {self.legacy}: {error}") from error
+            raise StoreError(tr("Nie można odczytać {0}: {1}", self.legacy, error)) from error
         check_shape(home)
         with closing(self._connect()) as connection, connection:
             _write(connection, home, home.get("revision", 0))
@@ -207,8 +208,8 @@ class Store:
                 with closing(self._connect()) as connection:
                     home = _read(connection)
             except (sqlite3.DatabaseError, json.JSONDecodeError) as error:
-                raise StoreError(f"Nie można odczytać bazy {self.path}: {error}. "
-                                 f"Poprzednia wersja jest w {self.backup.name}.") from error
+                raise StoreError(tr("Nie można odczytać bazy {0}: {1}. Poprzednia wersja jest w {2}.",
+                                    self.path, error, self.backup.name)) from error
             home["settings"] = {**EMPTY_HOME["settings"], **home["settings"]}
             return home
 
@@ -221,7 +222,7 @@ class Store:
                 with connection:
                     _write(connection, home, revision)
             except (sqlite3.Error, TypeError, OverflowError) as error:
-                raise StoreError(f"Nie udało się zapisać danych: {error}") from error
+                raise StoreError(tr("Nie udało się zapisać danych: {0}", error)) from error
 
     def save(self, home):
         """Saves and returns the new revision."""
@@ -229,7 +230,7 @@ class Store:
         with self._lock:
             current = self.load()
             if home.get("revision") != current["revision"]:
-                raise ConflictError("Dane zmieniły się w innej karcie")
+                raise ConflictError(tr("Dane zmieniły się w innej karcie"))
             self._replace(home, current["revision"] + 1)
             return current["revision"] + 1
 

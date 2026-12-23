@@ -3,6 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from studio.i18n import tr
 from studio.generator import ascii_comment, generate
 
 SUFFIXES = {"full": ".js", "plain": ".bez-etykiet.js", "min": ".min.js"}
@@ -15,7 +16,7 @@ from tkinter import filedialog
 root = tkinter.Tk()
 root.withdraw()
 root.attributes("-topmost", True)
-folder = filedialog.askdirectory(title="Katalog na skrypty", initialdir=sys.argv[1])
+folder = filedialog.askdirectory(title=sys.argv[2], initialdir=sys.argv[1])
 sys.stdout.buffer.write(folder.encode("utf-8"))
 """
 
@@ -43,12 +44,12 @@ def script_files(script, home):
     """The three variants as named files. Raises ValueError when the tiles have errors."""
     result = generate(script, home)
     if any(p["level"] == "error" for p in result["problems"]):
-        raise ValueError("Najpierw popraw błędy w kafelkach")
+        raise ValueError(tr("Najpierw popraw błędy w kafelkach"))
     stem = file_stem(script, home.get("scripts", []))
     files = []
     for variant, suffix in SUFFIXES.items():
         data = result["variants"][variant]
-        files.append({"name": stem + suffix, "code": data["code"], "length": data["length"],
+        files.append({"name": stem + tr(suffix), "code": data["code"], "length": data["length"],
                       "fits": data["length"] <= result["limit"]})
     return files
 
@@ -65,7 +66,7 @@ def save_script(script, home, root):
 
 def pick_folder(initial):
     """Opens the system folder dialog; returns "" when cancelled."""
-    done = subprocess.run([sys.executable, "-c", _PICKER, str(initial)], capture_output=True, timeout=600)
+    done = subprocess.run([sys.executable, "-c", _PICKER, str(initial), tr("Katalog na skrypty")], capture_output=True, timeout=600)
     if done.returncode != 0:
-        raise OSError("Nie udało się otworzyć okna wyboru katalogu. Wpisz ścieżkę ręcznie.")
+        raise OSError(tr("Nie udało się otworzyć okna wyboru katalogu. Wpisz ścieżkę ręcznie."))
     return done.stdout.decode("utf-8")

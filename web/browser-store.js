@@ -1,5 +1,6 @@
 // The hosted version keeps everything in this browser. Same rules as studio/store.py:
 // each save raises the revision and an outdated one is refused.
+import { tr } from "./i18n.js";
 const KEY = "deimic-studio";
 
 function read() {
@@ -11,7 +12,7 @@ function write(home) {
   try {
     localStorage.setItem(KEY, JSON.stringify(home));
   } catch {
-    throw new Error("przeglądarka nie pozwala zapisać danych (brak miejsca albo blokada). Wyeksportuj dane do pliku.");
+    throw new Error(tr("przeglądarka nie pozwala zapisać danych (brak miejsca albo blokada). Wyeksportuj dane do pliku."));
   }
   return { revision: home.revision };
 }
@@ -21,7 +22,7 @@ export function load(emptyHome) {
   try {
     home = read();
   } catch {
-    throw new Error("dane w przeglądarce są uszkodzone. Zaimportuj plik z eksportu.");
+    throw new Error(tr("dane w przeglądarce są uszkodzone. Zaimportuj plik z eksportu."));
   }
   if (!home) return structuredClone(emptyHome);
   return { ...emptyHome, ...home, settings: { ...emptyHome.settings, ...home.settings } };
@@ -30,7 +31,7 @@ export function load(emptyHome) {
 export function save(home) {
   const current = read()?.revision ?? 0;
   if (home.revision !== current) {
-    const error = new Error("Dane zmieniły się w innej karcie");
+    const error = new Error(tr("Dane zmieniły się w innej karcie"));
     error.status = 409;
     throw error;
   }

@@ -11,7 +11,8 @@ Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1
 
 1. **Urządzenia.** Najpierw dodaj pomieszczenie (nieobowiązkowo, ale ułatwia szukanie). W DEIMIC Configurator kliknij kilka urządzeń (wstawią się do kodu),
    skopiuj kod i użyj „Wklej z konfiguratora”. Potem nadaj etykiety.
-2. **Skrypty.** Nowy skrypt albo szablon. Kafelki przeciągasz na szynę lub klikasz.
+2. **Skrypty.** Nowy skrypt albo szablon. Przycisk „Skrypty (n)” otwiera listę z wyszukiwarką po nazwie i notatce.
+   Kafelki przeciągasz na szynę lub klikasz.
    Gdy brakuje urządzenia, dodasz je z listy w kafelku („+ Dodaj urządzenie…”), bez przechodzenia do zakładki „Urządzenia”.
 3. **Symulacja.** Osobna zakładka, nic nie trafia do domu. Odtwarza przedział czasu (do 7 dni): wybierasz skrypty i to, kiedy się
    uruchamiają, a lampy, kolory, rolety i reszta domu są animowane na osi czasu. Kliknięcie urządzenia
@@ -63,6 +64,13 @@ Obok tego przycisku są ikony kopiowania wszystkich trzech wariantów.
 Fioletowa jest logika, niebieskie warunki, pomarańczowe polecenia. Każdą z tych części palety można
 zwinąć, a przyciski nad nią pokazują tylko wybrane grupy.
 Układ pamięta przeglądarka, nie trafia on do eksportu.
+
+## Język
+
+„Opcje”, „Język” przełącza całą aplikację na polski albo angielski, razem z opisami w kodzie skryptów. Wybór pamięta przeglądarka.
+Nazwy nadane przez Ciebie (urządzenia, pokoje, skrypty) zostają bez zmian.
+Teksty w kodzie są po polsku, a ich tłumaczenia w `web/en.json`, wspólnym dla strony i serwera. Nowy tekst trzeba objąć funkcją `tr`
+i dopisać do tego pliku; pilnuje tego `tests/test_i18n.py`.
 
 ## Zmiany w urządzeniach
 

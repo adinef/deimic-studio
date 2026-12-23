@@ -1,4 +1,5 @@
 // Small DOM helpers shared by the views.
+import { tr } from "./i18n.js";
 
 export function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -45,7 +46,7 @@ export function dialog(title, body, actions) {
 }
 
 export const confirmDialog = (title, message, label, run) => dialog(title, el("p", {}, message), [
-  { label: "Anuluj", run: () => true },
+  { label: tr("Anuluj"), run: () => true },
   { label, primary: true, run },
 ]);
 

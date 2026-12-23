@@ -119,9 +119,17 @@ td.tick { width: 26px; }
 
 /* script bar */
 .script-bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); flex: none; }
-.script-list { display: flex; gap: 4px; overflow-x: auto; max-width: 26vw; }
-.pill { border: 1px solid var(--line); background: transparent; border-radius: 3px; padding: 3px 12px; white-space: nowrap; }
-.pill.on { background: var(--module); border-color: var(--anthracite); }
+.script-picker { position: relative; }
+.script-open { white-space: nowrap; }
+.script-menu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 40; width: min(360px, 92vw); padding: 6px; border-radius: 4px;
+  background: var(--module); box-shadow: 0 6px 24px #0006; }
+.script-menu[hidden] { display: none; }
+.script-menu input { width: 100%; margin-bottom: 4px; }
+.script-list { max-height: min(50vh, 420px); overflow-y: auto; }
+.script-row { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 3px; background: none; color: var(--anthracite); text-align: left; cursor: pointer; }
+.script-row:hover, .script-row:focus-visible { background: var(--case); }
+.script-row[aria-selected=true] { font-weight: 600; box-shadow: inset 3px 0 var(--anthracite); }
+.script-row small { display: block; font-weight: 400; color: var(--muted); }
 .script-bar .name { width: 150px; margin-left: 8px; }
 .script-bar .note { flex: 1; min-width: 110px; }
 .script-bar { flex-wrap: wrap; }
@@ -420,7 +428,7 @@ main.simulation { display: grid; grid-template-rows: minmax(0, 1fr); grid-templa
 @media (max-width: 1000px) {
   input, select, textarea { font-size: 16px; min-height: 38px; } /* below 16px iOS zooms the page in */
   input[type="checkbox"] { min-height: 0; width: 20px; height: 20px; }
-  .button, .pill, .stock, .chip { min-height: 38px; }
+  .button, .script-row, .stock, .chip { min-height: 38px; }
   a.button { display: inline-flex; align-items: center; }
   .phone-only { display: flex; }
 
@@ -432,7 +440,6 @@ main.simulation { display: grid; grid-template-rows: minmax(0, 1fr); grid-templa
   .tab { flex: 1; min-height: 40px; padding: 0 4px; }
 
   .script-bar { gap: 6px; padding: 8px 10px; }
-  .script-list { flex: 1 1 0; max-width: none; }
   .script-bar .name { flex: 1 1 0; width: 0; margin-left: 0; order: 1; }
   .script-bar::after { content: ""; order: 0; width: 100%; } /* the name starts the second row */
   .script-bar .button { padding: 4px 10px; }
@@ -570,6 +577,9 @@ main.simulation { display: grid; grid-template-rows: minmax(0, 1fr); grid-templa
 .options-menu[hidden], .notice[hidden] { display: none; }
 .options-menu button { padding: 8px 10px; border: 0; border-radius: 3px; background: none; color: var(--anthracite); text-align: left; cursor: pointer; }
 .options-menu button:hover, .options-menu button:focus-visible { background: var(--case); }
+.languages { display: flex; align-items: center; gap: 4px; padding: 4px 10px 8px; border-bottom: 1px solid var(--line); }
+.languages span { flex: 1; color: var(--anthracite); }
+.languages [aria-pressed=true] { background: var(--anthracite); color: #fff; }
 .options-menu small { display: block; color: var(--muted); }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; flex: none; padding: 8px 18px; background: var(--anthracite); color: #fff; font-size: 14px; }
 .notice p { flex: 1 1 320px; margin: 0; }

@@ -11,7 +11,7 @@ answers() { /usr/bin/python3 -c "import socket; socket.create_connection(('$1', 
 
 [ "$(id -u)" = 0 ] || fail "uruchom jako root (sudo bash deploy/deploy-local.sh)"
 command -v systemctl >/dev/null || fail "ten serwer nie ma systemd"
-for item in start.py studio/server.py web/index.html web/browser-store.js; do
+for item in start.py studio/server.py web/index.html web/browser-store.js web/en.json; do
   [ -f "$source/$item" ] || fail "brakuje $source/$item. Wgraj start.py, studio/ i web/ obok katalogu deploy/"
 done
 grep -q -- --hosted "$source/start.py" || fail "start.py jest w starej wersji, wgraj aktualny"

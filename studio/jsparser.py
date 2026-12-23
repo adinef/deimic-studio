@@ -3,6 +3,7 @@
 Statements and expressions are plain tuples whose first item says what they are;
 a statement ends with the numbers of its first token and of the one after its last.
 """
+from studio.i18n import tr
 from studio.minify import _REGEX, _TOKEN, _BEFORE_REGEX
 
 _MODERN = {"let", "const", "class", "import", "export", "async", "await", "yield"}
@@ -20,7 +21,7 @@ class CodeError(ValueError):
     """The code is not correct; the message says where."""
 
     def __init__(self, message, line):
-        super().__init__(f"Linia {line}: {message}")
+        super().__init__(tr("Linia {0}: {1}", line, message))
         self.line = line
 
 
@@ -43,7 +44,7 @@ def tokens_of(code):
         if not match:
             match = _TOKEN.match(code, position)
             if not match or (match.lastgroup == "punct" and code.startswith("/*", position)):
-                raise CodeError("niezamknięty napis lub komentarz albo nieznany znak",
+                raise CodeError(tr("niezamknięty napis lub komentarz albo nieznany znak"),
                                 code.count("\n", 0, position) + 1)
             kind = match.lastgroup
         text, start, position = match.group(), position, match.end()
@@ -69,7 +70,7 @@ class Parser:
 
     def fail(self, message=None):
         if message is None:
-            message = f"nie spodziewam się tu „{self.peek()}”" if self.peek() else "kod urywa się w połowie"
+            message = tr("nie spodziewam się tu „{0}”", self.peek()) if self.peek() else tr("kod urywa się w połowie")
         raise CodeError(message, self.line())
 
     def peek(self, ahead=0):
@@ -87,13 +88,13 @@ class Parser:
 
     def need(self, text):
         if not self.take(text):
-            found = f"jest „{self.peek()}”" if self.peek() else "kod się kończy"
-            self.fail(f"brakuje „{text}”, a {found}")
+            found = tr("jest „{0}”", self.peek()) if self.peek() else tr("kod się kończy")
+            self.fail(tr("brakuje „{0}”, a {1}", text, found))
 
     def word(self):
         text = self.peek()
         if not text or self.tokens[self.at].kind != "word" or text[0].isdigit() or text[0] == "." or text in _RESERVED:
-            self.fail(f"tu powinna być nazwa, a {f'jest „{text}”' if text else 'kod się kończy'}")
+            self.fail(tr("tu powinna być nazwa, a {0}", tr("jest „{0}”", text) if text else tr("kod się kończy")))
         self.at += 1
         return text
 
@@ -101,7 +102,7 @@ class Parser:
         """A semicolon, or a place where JavaScript adds one by itself."""
         if self.take(";") or self.peek() in ("", "}") or self.tokens[self.at].newline:
             return
-        self.fail(f"brakuje średnika lub operatora przed „{self.peek()}”")
+        self.fail(tr("brakuje średnika lub operatora przed „{0}”", self.peek()))
 
     # -- statements
 
@@ -116,7 +117,7 @@ class Parser:
         body = []
         while not self.take("}"):
             if not self.peek():
-                self.fail("brakuje „}” na końcu bloku")
+                self.fail(tr("brakuje „}” na końcu bloku"))
             body.append(self.statement())
         return [s for s in body if s[0] != "empty"]
 
@@ -127,7 +128,7 @@ class Parser:
     def statement(self):
         self.depth += 1
         if self.depth > _DEEPEST:
-            self.fail("za dużo zagnieżdżeń")
+            self.fail(tr("za dużo zagnieżdżeń"))
         start = self.at
         parts = self._statement()
         self.depth -= 1
@@ -136,7 +137,7 @@ class Parser:
     def _statement(self):
         text = self.peek()
         if text in _MODERN:
-            self.fail(f"„{text}” to nowszy JavaScript, a studio zna starszy: użyj var i function")
+            self.fail(tr("„{0}” to nowszy JavaScript, a studio zna starszy: użyj var i function", text))
         if self.take(";"):
             return ("empty",)
         if text == "{":
@@ -254,7 +255,7 @@ class Parser:
             elif self.take("default"):
                 self.need(":")
             elif not self.peek():
-                self.fail("brakuje „}” na końcu switch")
+                self.fail(tr("brakuje „}” na końcu switch"))
             else:
                 self.statement()
 
@@ -279,7 +280,7 @@ class Parser:
     def assignment(self):
         self.depth += 1
         if self.depth > _DEEPEST:
-            self.fail("za dużo zagnieżdżeń")
+            self.fail(tr("za dużo zagnieżdżeń"))
         left = self.binary(1)
         if self.take("?"):
             yes = self.assignment()
@@ -287,7 +288,7 @@ class Parser:
             left = ("?", left, yes, self.assignment())
         elif self.peek() in _ASSIGN and self.tokens[self.at].kind == "punct":
             if left[0] not in ("name", "get", "index"):
-                self.fail("tu nie można nic przypisać")
+                self.fail(tr("tu nie można nic przypisać"))
             operator = self.peek()
             self.at += 1
             left = ("set", operator, left, self.assignment())
@@ -344,7 +345,7 @@ class Parser:
                 self.need("]")
             elif self.take("."):
                 if self.at >= len(self.tokens) or self.tokens[self.at].kind != "word":
-                    self.fail("po kropce powinna być nazwa")
+                    self.fail(tr("po kropce powinna być nazwa"))
                 value = ("get", value, self.peek())
                 self.at += 1
             else:
@@ -358,7 +359,7 @@ class Parser:
             self.at += 1
             if token.text[0] == "`":
                 self.at -= 1
-                self.fail("napis w odwrotnych apostrofach to nowszy JavaScript, użyj cudzysłowu")
+                self.fail(tr("napis w odwrotnych apostrofach to nowszy JavaScript, użyj cudzysłowu"))
             return ("string", unquote(token.text))
         if token.kind == "regex":
             self.at += 1
@@ -367,7 +368,7 @@ class Parser:
             value = self.expression()
             self.need(")")
             if self.peek() == "=>":
-                self.fail("„=>” to nowszy JavaScript, użyj function")
+                self.fail(tr("„=>” to nowszy JavaScript, użyj function"))
             return ("()", value) if value[0] in ("&&", "||") else value
         if self.take("["):
             while not self.take("]"):
@@ -397,7 +398,7 @@ class Parser:
             try:
                 value = int(token.text, 16) if token.text[:2].lower() == "0x" else float(token.text)
             except ValueError:
-                self.fail(f"„{token.text}” nie jest liczbą ani nazwą")
+                self.fail(tr("„{0}” nie jest liczbą ani nazwą", token.text))
             self.at += 1
             return ("number", int(value) if float(value).is_integer() else value)
         if token.kind == "word" and token.text not in _RESERVED:

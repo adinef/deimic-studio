@@ -1,6 +1,7 @@
 // The house as a small game: a model on an island that can be turned, touched and arranged.
 // house-plan.js says where things stand, house-assets.js what they look like, house-sky.js makes the day and the night.
 // Knows nothing about scripts.
+import { tr } from "./i18n.js";
 import * as THREE from "./three.module.min.js";
 import { OrbitControls } from "./three.orbit.js";
 import { createAssets, dice } from "./house-assets.js";
@@ -788,8 +789,8 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
 
   const pad = document.createElement("div");
   pad.className = "house-pad";
-  for (const [way, sign, name] of [["up", "▲", "Widok w głąb"], ["left", "◀", "Widok w lewo"], ["right", "▶", "Widok w prawo"],
-    ["down", "▼", "Widok do przodu"], ["in", "+", "Przybliż"], ["out", "−", "Oddal"]]) {
+  for (const [way, sign, name] of [["up", "▲", tr("Widok w głąb")], ["left", "◀", tr("Widok w lewo")], ["right", "▶", tr("Widok w prawo")],
+    ["down", "▼", tr("Widok do przodu")], ["in", "+", tr("Przybliż")], ["out", "−", tr("Oddal")]]) {
     const button = document.createElement("button");
     Object.assign(button, { type: "button", className: way, textContent: sign, title: name });
     button.setAttribute("aria-label", name);

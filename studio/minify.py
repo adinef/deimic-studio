@@ -5,6 +5,8 @@ change the meaning (automatic semicolon insertion).
 """
 import re
 
+from studio.i18n import tr
+
 _TOKEN = re.compile(r"""
     (?P<comment>//[^\n]*|/\*.*?\*/)
   | (?P<space>\s+)
@@ -43,7 +45,7 @@ def tokenize(code):
         if not match:
             match = _TOKEN.match(code, position)
             if not match or (match.lastgroup == "punct" and code.startswith("/*", position)):
-                raise TokenError("Niezamknięty napis, komentarz albo nieznany znak")
+                raise TokenError(tr("Niezamknięty napis, komentarz albo nieznany znak"))
             kind = match.lastgroup
         text = match.group()
         position = match.end()

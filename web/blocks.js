@@ -1,12 +1,14 @@
 // Blocks written by the user: their tile definitions and the popup that edits them.
+import { tr } from "./i18n.js";
+import { typeName } from "./picker.js";
 import * as api from "./api.js";
 import { walk } from "./devices.js";
 import { confirmDialog, dialog, el, newId, selectBox } from "./ui.js";
 
 const PREFIX = "user_";
 const PLACEHOLDER = /\{\{\s*([\p{L}\p{N}_]+)(?:\.(?:address|number))?\s*\}\}/gu;
-const PARAM_TYPES = [["device", "urządzenie"], ["number", "liczba"], ["text", "tekst"], ["variable", "zmienna"]];
-const CATEGORIES = [["action", "instrukcja (coś robi)"], ["condition", "warunek (tak albo nie)"]];
+const PARAM_TYPES = [["device", tr("urządzenie")], ["number", tr("liczba")], ["text", tr("tekst")], ["variable", tr("zmienna")]];
+const CATEGORIES = [["action", tr("instrukcja (coś robi)")], ["condition", tr("warunek (tak albo nie)")]];
 
 const clean = (text) => String(text).replace(/[{}]/g, "");
 
@@ -22,7 +24,7 @@ function field(param) {
 function spec(block) {
   const words = [clean(block.name), ...block.params.map((p) => `${clean(p.label || p.name)} {p_${p.name}}`)];
   return {
-    kind: PREFIX + block.id, group: "Własne", category: block.category, title: block.name,
+    kind: PREFIX + block.id, group: tr("Własne"), category: block.category, title: block.name,
     sentence: words.join(", "), fields: block.params.map(field), containers: [], block,
   };
 }
@@ -64,44 +66,44 @@ export function blockDialog(app, existing, done) {
     rows.replaceChildren(...draft.params.map((param) => el("div", { class: "row" },
       el("code", {}, `{{${param.name}}}`),
       el("input", {
-        type: "text", value: param.label, placeholder: "etykieta na kafelku",
+        type: "text", value: param.label, placeholder: tr("etykieta na kafelku"),
         oninput: (e) => { param.label = e.target.value; },
       }),
       selectBox(PARAM_TYPES, param.type, (type) => { param.type = type; syncParams(); }),
       param.type === "device"
-        ? selectBox(Object.entries(app.catalog.deviceTypes).map(([key, value]) => [key, value.label]),
+        ? selectBox(Object.entries(app.catalog.deviceTypes).map(([key, value]) => [key, typeName(value)]),
           param.deviceType || "output", (type) => { param.deviceType = type; })
         : null)));
   }
 
   const body = el("div", { class: "form" },
-    el("label", {}, "Nazwa", el("input", {
-      type: "text", value: draft.name, placeholder: "np. Mrugnij lampą",
+    el("label", {}, tr("Nazwa"), el("input", {
+      type: "text", value: draft.name, placeholder: tr("np. Mrugnij lampą"),
       oninput: (e) => { draft.name = e.target.value; },
     })),
-    el("label", {}, "Rodzaj", selectBox(CATEGORIES, draft.category, (value) => { draft.category = value; })),
-    el("label", {}, "Kod JavaScript", el("textarea", {
+    el("label", {}, tr("Rodzaj"), selectBox(CATEGORIES, draft.category, (value) => { draft.category = value; })),
+    el("label", {}, tr("Kod JavaScript"), el("textarea", {
       class: "code-input", rows: "7", spellcheck: "false",
-      placeholder: "set_output_toggle({{lampa}});\nsleep({{sekundy}});\nset_output_toggle({{lampa}});",
+      placeholder: tr("set_output_toggle({{lampa}});\nsleep({{sekundy}});\nset_output_toggle({{lampa}});"),
       oninput: (e) => { draft.code = e.target.value; syncParams(); },
     }, draft.code)),
-    el("p", { class: "hint" }, "Wpisz {{nazwa}} tam, gdzie kafelek ma mieć pole. Urządzenie wstawia się jako „adres, numer”, "
-      + "a {{nazwa.address}} i {{nazwa.number}} pojedynczo. Tekst dostaje cudzysłowy sam. "
-      + "Warunek to jedno wyrażenie, np. get_hr() > {{godzina}}; błędne odczyty (-1, -100) sprawdź w nim samodzielnie."),
+    el("p", { class: "hint" }, tr("Wpisz {{nazwa}} tam, gdzie kafelek ma mieć pole. Urządzenie wstawia się jako „adres, numer”, ")
+      + tr("a {{nazwa.address}} i {{nazwa.number}} pojedynczo. Tekst dostaje cudzysłowy sam. ")
+      + tr("Warunek to jedno wyrażenie, np. get_hr() > {{godzina}}; błędne odczyty (-1, -100) sprawdź w nim samodzielnie.")),
     rows, errors);
   syncParams();
 
-  const actions = [{ label: "Anuluj", run: () => true }];
+  const actions = [{ label: tr("Anuluj"), run: () => true }];
   if (existing) {
     actions.push({
-      label: "Usuń blok",
+      label: tr("Usuń blok"),
       run: () => {
         const users = scriptsUsing(app, existing);
         if (users.length) {
-          errors.replaceChildren(el("p", { class: "problem" }, `Blok jest używany w skryptach: ${users.join(", ")}.`));
+          errors.replaceChildren(el("p", { class: "problem" }, tr`Blok jest używany w skryptach: ${users.join(", ")}.`));
           return false;
         }
-        confirmDialog("Usunąć blok?", `„${existing.name}” zniknie z palety.`, "Usuń", () => {
+        confirmDialog(tr("Usunąć blok?"), tr`„${existing.name}” zniknie z palety.`, tr("Usuń"), () => {
           app.home.customTiles = app.home.customTiles.filter((b) => b.id !== existing.id);
           done();
         });
@@ -110,12 +112,12 @@ export function blockDialog(app, existing, done) {
     });
   }
   actions.push({
-    label: "Zapisz blok",
+    label: tr("Zapisz blok"),
     primary: true,
     run: async () => {
       const { messages } = await api.checkBlock(draft);
       if (existing && existing.category !== draft.category && scriptsUsing(app, existing).length) {
-        messages.push("Nie można zmienić rodzaju bloku, który jest już użyty w skrypcie.");
+        messages.push(tr("Nie można zmienić rodzaju bloku, który jest już użyty w skrypcie."));
       }
       if (messages.length) {
         errors.replaceChildren(...messages.map((m) => el("p", { class: "problem" }, m)));
@@ -129,5 +131,5 @@ export function blockDialog(app, existing, done) {
       return true;
     },
   });
-  dialog(existing ? "Edytuj blok" : "Nowy blok", body, actions);
+  dialog(existing ? tr("Edytuj blok") : tr("Nowy blok"), body, actions);
 }

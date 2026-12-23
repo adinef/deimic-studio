@@ -3,6 +3,12 @@
 (function (global) {
   "use strict";
 
+  // As in i18n.js, which a classic script cannot import. The page sends the words along with the period.
+  const tr = (text, ...values) => {
+    const key = typeof text === "string" ? text : text.reduce((all, part, i) => `${all}{${i - 1}}${part}`);
+    return (global.words?.[key] ?? key).replace(/\{(\d+)\}/g, (whole, i) => (i < values.length ? values[i] : whole));
+  };
+
   // Everything the scripts can see: the clock, the devices and the memory. Time moves only through
   // advance(), which also finishes what the module does by itself: travel of rollers, timed outputs.
   // Numbers in env.weather, env.rooms and env.states may be [from, to]: they change over env.duration.
@@ -43,7 +49,7 @@
     }
 
     function log(text, bad = false, color = null) {
-      if (events.length >= (env.eventLimit || 500)) throw new Error(`Ponad ${env.eventLimit || 500} zdarzeń, przerywam`);
+      if (events.length >= (env.eventLimit || 500)) throw new Error(tr`Ponad ${env.eventLimit || 500} zdarzeń, przerywam`);
       events.push({ time: now().toISOString().slice(11, 19), text, at: elapsed, source: world.source, ...(bad ? { bad } : {}), ...(color ? { color } : {}) });
     }
 
@@ -66,7 +72,7 @@
     }
     // changed: undefined when the state is not known, then a different text counts as a change.
     function say(device, address, number, text, color, changed) {
-      const name = nameOf(device, `nieznane urządzenie (${address}, ${number})`);
+      const name = nameOf(device, tr`nieznane urządzenie (${address}, ${number})`);
       if (!device || changed === undefined) logNew(device ? device.id : name, `${name}: ${text}`);
       else if (changed || !env.duration) log(`${name}: ${text}`, false, color);
     }
@@ -155,7 +161,7 @@
     function expire(device) {
       const changed = !same(device, 0);
       put(device, 0);
-      if (env.duration) say(device, 0, 0, "wyłączone, minął czas", null, changed);
+      if (env.duration) say(device, 0, 0, tr("wyłączone, minął czas"), null, changed);
     }
 
     // On for some time, then off without the script.
@@ -186,7 +192,7 @@
       const code = Number(states[device.id]) || 0;
       rollers[device.id] = { code, open: { 4: 100, 5: 0 }[code] ?? null, direction: null };
     }
-    const directions = { up: "w górę", down: "w dół", stop: "stop" };
+    const directions = { up: tr("w górę"), down: tr("w dół"), stop: "stop" };
 
     // Both say whether anything changed.
     function drive(device, direction) {
@@ -228,7 +234,7 @@
       let changed;
       if (device && direction === "stop") {
         changed = halt(device);
-        if (rollers[device.id].open !== null) text += `, otwarta w ok. ${Math.round(rollers[device.id].open)} %`;
+        if (rollers[device.id].open !== null) text += tr`, otwarta w ok. ${Math.round(rollers[device.id].open)} %`;
       } else if (device) changed = drive(device, direction);
       say(device, a, n, text, null, changed);
     };
@@ -265,7 +271,7 @@
     const groupRollers = (direction) => (groups, levels, rooms, subgroup) => {
       const reached = inRooms(["roller"], levels, rooms);
       const changed = reached.map((device) => (direction === "stop" ? halt(device) : drive(device, direction)));
-      sayGroup(changed, `Grupa rolet (${groups}), piętra ${levels}, pokoje ${rooms}, strony ${subgroup}: ${directions[direction]}`);
+      sayGroup(changed, tr`Grupa rolet (${groups}), piętra ${levels}, pokoje ${rooms}, strony ${subgroup}: ${directions[direction]}`);
     };
 
     // What a person does in the simulation: flips a switch, moves a roller.
@@ -304,27 +310,27 @@
         return missing(value) ? -100 : Number(value);
       },
 
-      set_output_on: (a, n) => act(["output"], a, n, 1, "włączone"),
-      set_output_off: (a, n) => act(["output"], a, n, 0, "wyłączone"),
+      set_output_on: (a, n) => act(["output"], a, n, 1, tr("włączone")),
+      set_output_off: (a, n) => act(["output"], a, n, 0, tr("wyłączone")),
       set_output_toggle: (a, n) => {
         const on = read(["output"], a, n, 0) === 1 ? 0 : 1;
-        act(["output"], a, n, on, on ? "włączone" : "wyłączone");
+        act(["output"], a, n, on, on ? tr("włączone") : tr("wyłączone"));
       },
       set_output_set: (a, n, off, on) => timed(act(["output"], a, n, undefined,
-        `${off ? `za ${off / 10} s ` : ""}włączone na ${on / 10} s`, 0, {}, 1), 1, off * 100, on * 100),
-      set_dimmer_set: (a, n, v, t) => act(["dimmer", "rgb"], a, n, v, `${v} % w ${t / 100} s`, t * 10),
+        tr`${off ? tr`za ${off / 10} s ` : ""}włączone na ${on / 10} s`, 0, {}, 1), 1, off * 100, on * 100),
+      set_dimmer_set: (a, n, v, t) => act(["dimmer", "rgb"], a, n, v, tr`${v} % w ${t / 100} s`, t * 10),
       set_dimmer_settime: (a, n, v, t, hold) => {
-        const device = act(["dimmer", "rgb"], a, n, v, `${v} % w ${t / 100} s, zgaśnie po ${hold} s`, t * 10);
+        const device = act(["dimmer", "rgb"], a, n, v, tr`${v} % w ${t / 100} s, zgaśnie po ${hold} s`, t * 10);
         if (device) later(t * 10 + hold * 1000, device, () => expire(device));
       },
       set_dimmer_toggle: (a, n, v, t) => {
         const next = read(["dimmer", "rgb"], a, n, 0) > 0 ? 0 : v;
-        act(["dimmer", "rgb"], a, n, next, `${next} % w ${t / 100} s`, t * 10);
+        act(["dimmer", "rgb"], a, n, next, tr`${next} % w ${t / 100} s`, t * 10);
       },
-      set_dimmer_wavergb: wave(["rgb"], "fala RGB"),
-      set_dimmer_wave: wave(["dimmer"], "fala"),
-      set_dimmer_set3x: (a, r, tr, g, tg, b) => act(["rgb"], a, null, Math.max(r, g, b),
-        `kolor R ${r}, G ${g}, B ${b}`, Math.max(tr, tg) * 10, { color: [r, g, b] }),
+      set_dimmer_wavergb: wave(["rgb"], tr("fala RGB")),
+      set_dimmer_wave: wave(["dimmer"], tr("fala")),
+      set_dimmer_set3x: (a, r, timeR, g, timeG, b) => act(["rgb"], a, null, Math.max(r, g, b),
+        tr`kolor R ${r}, G ${g}, B ${b}`, Math.max(timeR, timeG) * 10, { color: [r, g, b] }),
       set_roller_up: roller("up"),
       set_roller_down: roller("down"),
       set_roller_stop: roller("stop"),
@@ -342,36 +348,36 @@
           put(device, value);
           return differs;
         });
-        sayGroup(changed, `Grupa świateł (${groups}), piętra ${levels}, pokoje ${rooms}: ${v} %`);
+        sayGroup(changed, tr`Grupa świateł (${groups}), piętra ${levels}, pokoje ${rooms}: ${v} %`);
       },
-      set_recuperatorset: (a, n, v) => act(["recuperator"], a, n, v, `bieg ${v}`),
+      set_recuperatorset: (a, n, v) => act(["recuperator"], a, n, v, tr`bieg ${v}`),
       set_recuperatorstop: (a, n) => act(["recuperator"], a, n, 0, "stop"),
-      set_climaon: (a, n) => act(["climate"], a, n, 1, "włączona"),
-      set_climaoff: (a, n) => act(["climate"], a, n, 0, "wyłączona"),
-      set_modbus_register: (a, n, type, v) => act(["modbus"], a, n, v, `zapis ${v}`),
-      set_heatprofile: (a, n, v) => act(["heating"], a, n, undefined, `profil ${["wyłączone", "eco", "komfort", "max"][v]}`),
-      set_water_on: (a, n, minutes) => timed(act(["watering"], a, n, undefined, `podlewa ${minutes} min`, 0, {}, 1), 1, 0, minutes * 60000),
-      set_water_off: (a, n) => act(["watering"], a, n, 0, "podlewanie wyłączone"),
-      set_water_block: (until) => logNew("water", `Podlewanie zablokowane na ${Math.round((until - api.get_time_t()) / 3600)} h`),
+      set_climaon: (a, n) => act(["climate"], a, n, 1, tr("włączona")),
+      set_climaoff: (a, n) => act(["climate"], a, n, 0, tr("wyłączona")),
+      set_modbus_register: (a, n, type, v) => act(["modbus"], a, n, v, tr`zapis ${v}`),
+      set_heatprofile: (a, n, v) => act(["heating"], a, n, undefined, tr`profil ${[tr("wyłączone"), "eco", tr("komfort"), "max"][v]}`),
+      set_water_on: (a, n, minutes) => timed(act(["watering"], a, n, undefined, tr`podlewa ${minutes} min`, 0, {}, 1), 1, 0, minutes * 60000),
+      set_water_off: (a, n) => act(["watering"], a, n, 0, tr("podlewanie wyłączone")),
+      set_water_block: (until) => logNew("water", tr`Podlewanie zablokowane na ${Math.round((until - api.get_time_t()) / 3600)} h`),
 
       set_global: (i, v) => { globals[i] = v; },
       get_global: (i) => globals[i] || 0,
       set_global_file: (i, v) => { files[i] = v; },
       get_global_file: (i) => files[i] || 0,
-      printstr: (s) => logSent(`Konsola: ${s}`),
-      printnum: (n) => logSent(`Konsola: ${n}`),
-      printfloat: (n) => logSent(`Konsola: ${n}`),
+      printstr: (s) => logSent(tr`Konsola: ${s}`),
+      printnum: (n) => logSent(tr`Konsola: ${n}`),
+      printfloat: (n) => logSent(tr`Konsola: ${n}`),
 
-      send_tcp: (host, port, data) => { logSent(`TCP do ${host}:${port}: ${JSON.stringify(data)}`); return data.length; },
-      send_udp: (host, port, data) => logSent(`UDP do ${host}:${port}: ${JSON.stringify(data)}`),
+      send_tcp: (host, port, data) => { logSent(tr`TCP do ${host}:${port}: ${JSON.stringify(data)}`); return data.length; },
+      send_udp: (host, port, data) => logSent(tr`UDP do ${host}:${port}: ${JSON.stringify(data)}`),
       send_tcp_http_get: (address) => logSent(`HTTP GET ${address}`),
       receive_tcp: () => "",
-      send_receive_tcp_time: (host, port, data) => { logSent(`TCP do ${host}:${port}: ${JSON.stringify(data)}`); return ""; },
+      send_receive_tcp_time: (host, port, data) => { logSent(tr`TCP do ${host}:${port}: ${JSON.stringify(data)}`); return ""; },
       send_receive_tcp_http_get: (address) => { logSent(`HTTP GET ${address}`); return ""; },
-      send_udp_time: (host, port, data) => { logSent(`UDP do ${host}:${port}: ${JSON.stringify(data)}`); return ""; },
-      notification_send: (i) => log(`${nameOf(find(["notification"], null, i), `Powiadomienie ${i}`)}: wysłane`),
+      send_udp_time: (host, port, data) => { logSent(tr`UDP do ${host}:${port}: ${JSON.stringify(data)}`); return ""; },
+      notification_send: (i) => log(tr`${nameOf(find(["notification"], null, i), tr`Powiadomienie ${i}`)}: wysłane`),
       notification_send_text: (i, title, text) =>
-        log(`${nameOf(find(["notification"], null, i), `Powiadomienie ${i}`)}: „${title}” ${text}`),
+        log(`${nameOf(find(["notification"], null, i), tr`Powiadomienie ${i}`)}: „${title}” ${text}`),
 
       get_light: () => {
         const t = now().getUTCHours() + now().getUTCMinutes() / 60;
@@ -452,7 +458,7 @@
 
     function fail(script, problem) {
       script.broken = true;
-      world.log(`Błąd w skrypcie: ${problem.message || problem}`, true);
+      world.log(tr`Błąd w skrypcie: ${problem.message || problem}`, true);
     }
     function resume(script, body) {
       if (script.broken) return;
@@ -509,7 +515,7 @@
         }
         const at = Math.min(tasks[next].at, world.nextEffect());
         if (at > env.duration) break;
-        if ((steps += 1) > 300000) throw new Error("Za dużo kroków, skróć przedział albo wydłuż przerwy w pętlach");
+        if ((steps += 1) > 300000) throw new Error(tr("Za dużo kroków, skróć przedział albo wydłuż przerwy w pętlach"));
         world.advance(at);
         // An effect may have started a script that comes first now.
         if (tasks[next].at === at) tasks.splice(next, 1)[0].run();

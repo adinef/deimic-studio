@@ -1,6 +1,7 @@
 // Labels for devices, rooms and variables, plus the import from the configurator.
+import { tr } from "./i18n.js";
 import * as api from "./api.js";
-import { byRoom, matches, roomFilterOptions } from "./picker.js";
+import { byRoom, matches, roomFilterOptions, typeName } from "./picker.js";
 import { confirmDialog, dialog, el, newId, selectBox } from "./ui.js";
 
 export function walk(tiles, visit) {
@@ -27,11 +28,11 @@ export function usedIn(app, id) {
 export function remove(app, section, entry, done = () => app.render()) {
   const users = usedIn(app, entry.id);
   if (users.length) {
-    dialog("Nie można usunąć", el("p", {}, `„${entry.label}” jest używane w skryptach: ${users.join(", ")}.`),
-      [{ label: "Rozumiem", primary: true, run: () => true }]);
+    dialog(tr("Nie można usunąć"), el("p", {}, tr`„${entry.label}” jest używane w skryptach: ${users.join(", ")}.`),
+      [{ label: tr("Rozumiem"), primary: true, run: () => true }]);
     return;
   }
-  confirmDialog("Usunąć?", `„${entry.label || "bez nazwy"}” zniknie z listy.`, "Usuń", () => {
+  confirmDialog(tr("Usunąć?"), tr`„${entry.label || tr("bez nazwy")}” zniknie z listy.`, tr("Usuń"), () => {
     drop(app, section, entry.id);
     app.changed();
     done();
@@ -58,7 +59,7 @@ const numberInput = (app, entry, key, max = 1000000) => el("input", {
   },
 });
 
-const TRAVEL_HINT = "Ile sekund roleta jedzie od końca do końca. Zmierz stoperem. Potrzebne do otwierania częściowego.";
+const TRAVEL_HINT = tr("Ile sekund roleta jedzie od końca do końca. Zmierz stoperem. Potrzebne do otwierania częściowego.");
 
 const travelInput = (app, entry, key) => el("input", {
   type: "number", min: "1", max: "600", step: "any", value: String(entry[key] ?? ""),
@@ -71,11 +72,11 @@ const travelInput = (app, entry, key) => el("input", {
   },
 });
 
-const FLOOR_HINT = "Zostaw puste, żeby urządzenie było na piętrze swojego pomieszczenia. Piętro ustawia widok w symulacji.";
+const FLOOR_HINT = tr("Zostaw puste, żeby urządzenie było na piętrze swojego pomieszczenia. Piętro ustawia widok w symulacji.");
 
 const floorInput = (app, device) => el("input", {
-  type: "number", min: "0", max: "31", value: String(device.floor ?? ""), placeholder: "z pokoju", title: FLOOR_HINT,
-  "aria-label": "Piętro",
+  type: "number", min: "0", max: "31", value: String(device.floor ?? ""), placeholder: tr("z pokoju"), title: FLOOR_HINT,
+  "aria-label": tr("Piętro"),
   onchange: (event) => {
     const floor = Math.trunc(Number(event.target.value));
     if (event.target.value === "" || !Number.isFinite(floor)) delete device.floor;
@@ -85,7 +86,7 @@ const floorInput = (app, device) => el("input", {
   },
 });
 
-const removeButton = (action) => el("button", { class: "button quiet", onclick: action }, "Usuń");
+const removeButton = (action) => el("button", { class: "button quiet", onclick: action }, tr("Usuń"));
 
 function deviceRow(app, device) {
   const types = app.catalog.deviceTypes;
@@ -97,20 +98,20 @@ function deviceRow(app, device) {
     extra = selectBox(app.catalog.registerTypes, device.registerType,
       (value) => { device.registerType = value; app.changed(); });
   } else if (device.type === "sonos") {
-    extra = textInput(app, device, "zone", "nazwa strefy w Sonos");
+    extra = textInput(app, device, "zone", tr("nazwa strefy w Sonos"));
   } else if (device.type === "roller") {
     extra = el("div", { class: "travel", title: TRAVEL_HINT },
-      el("label", {}, el("small", {}, "w górę, s"), travelInput(app, device, "travelUp")),
-      el("label", {}, el("small", {}, "w dół, s"), travelInput(app, device, "travelDown")));
+      el("label", {}, el("small", {}, tr("w górę, s")), travelInput(app, device, "travelUp")),
+      el("label", {}, el("small", {}, tr("w dół, s")), travelInput(app, device, "travelDown")));
   }
 
   return el("tr", { "data-device": device.id },
     el("td", { class: "tick" }, el("input", {
-      type: "checkbox", checked: ticked.has(device.id), "aria-label": "Zaznacz",
+      type: "checkbox", checked: ticked.has(device.id), "aria-label": tr("Zaznacz"),
       onchange: (e) => { if (e.target.checked) ticked.add(device.id); else ticked.delete(device.id); redrawBulk(); },
     })),
-    el("td", {}, textInput(app, device, "label", "np. Lampa w salonie")),
-    el("td", {}, selectBox(Object.entries(types).map(([key, value]) => [key, value.label]), device.type,
+    el("td", {}, textInput(app, device, "label", tr("np. Lampa w salonie"))),
+    el("td", {}, selectBox(Object.entries(types).map(([key, value]) => [key, typeName(value)]), device.type,
       (type) => {
         device.type = type;
         if (type === "modbus") device.registerType ??= 3;
@@ -126,7 +127,7 @@ function deviceRow(app, device) {
       app.changed();
       app.render();
     })),
-    el("td", { class: "narrow" }, el("small", {}, "Piętro"), floorInput(app, device)),
+    el("td", { class: "narrow" }, el("small", {}, tr("Piętro")), floorInput(app, device)),
     el("td", {}, removeButton(() => remove(app, "devices", device))));
 }
 
@@ -137,7 +138,7 @@ const ticked = new Set(); // ids of devices marked for a bulk move
 let redrawBulk = () => {};
 let redrawDevices = () => {}; // the list of devices shows names of rooms
 
-const roomOptions = (app) => [["", "bez pomieszczenia"], ...app.home.places.map((p) => [p.id, p.label || "bez nazwy"])];
+const roomOptions = (app) => [["", tr("bez pomieszczenia")], ...app.home.places.map((p) => [p.id, p.label || tr("bez nazwy")])];
 
 // The filter bar with the table under it. Typing redraws only the table, so the cursor stays put.
 function deviceList(app, columns, row, empty) {
@@ -153,13 +154,13 @@ function deviceList(app, columns, row, empty) {
 
   function draw() {
     visible = devices.filter((d) => matches(app, d, filter));
-    count.textContent = visible.length === devices.length ? `Urządzeń: ${devices.length}`
-      : `Pokazane: ${visible.length} z ${devices.length}`;
+    count.textContent = visible.length === devices.length ? tr`Urządzeń: ${devices.length}`
+      : tr`Pokazane: ${visible.length} z ${devices.length}`;
     holder.replaceChildren(visible.length
       ? el("table", {}, el("tbody", {}, byRoom(app.home, visible).flatMap((room) => [
         el("tr", { class: "group" }, el("th", { colspan: String(columns) }, `${room.label} (${room.devices.length})`)),
         ...room.devices.map(row)])))
-      : el("p", { class: "empty" }, "Nic nie pasuje do filtra."));
+      : el("p", { class: "empty" }, tr("Nic nie pasuje do filtra.")));
     redrawBulk();
   }
   redrawBulk = () => {
@@ -170,9 +171,9 @@ function deviceList(app, columns, row, empty) {
       el("button", { class: "button", disabled: !visible.length, onclick: () => {
         for (const d of visible) { if (all) ticked.delete(d.id); else ticked.add(d.id); }
         draw();
-      } }, all ? "Odznacz pokazane" : "Zaznacz pokazane"),
-      ...(ticked.size ? [el("span", {}, `Zaznaczone: ${ticked.size}`),
-        selectBox([[null, "Przenieś do…"], ...roomOptions(app)], null, (room) => {
+      } }, all ? tr("Odznacz pokazane") : tr("Zaznacz pokazane")),
+      ...(ticked.size ? [el("span", {}, tr`Zaznaczone: ${ticked.size}`),
+        selectBox([[null, tr("Przenieś do…")], ...roomOptions(app)], null, (room) => {
           if (room === null) return;
           for (const d of devices) if (ticked.has(d.id)) d.placeId = room;
           ticked.clear();
@@ -182,10 +183,10 @@ function deviceList(app, columns, row, empty) {
   };
   const node = el("div", {},
     el("div", { class: "filters" },
-      el("input", { type: "search", value: filter.text, placeholder: "Szukaj po nazwie, pokoju, typie, adresie (np. 41,16)",
+      el("input", { type: "search", value: filter.text, placeholder: tr("Szukaj po nazwie, pokoju, typie, adresie (np. 41,16)"),
         oninput: (e) => { filter.text = e.target.value; draw(); } }),
       selectBox(roomFilterOptions(app.home), filter.room, (room) => { filter.room = room; draw(); }),
-      selectBox([["", "wszystkie typy"], ...types.map(([key, value]) => [key, value.label])], filter.type,
+      selectBox([["", tr("wszystkie typy")], ...types.map(([key, value]) => [key, typeName(value)])], filter.type,
         (type) => { filter.type = type; draw(); }),
       count),
     bulk, holder);
@@ -194,7 +195,7 @@ function deviceList(app, columns, row, empty) {
 }
 
 const deviceTable = (app) => deviceList(app, 9, (device) => deviceRow(app, device),
-  "Nie ma jeszcze urządzeń. Kliknij w konfiguratorze kilka urządzeń i wklej tutaj powstały kod.");
+  tr("Nie ma jeszcze urządzeń. Kliknij w konfiguratorze kilka urządzeń i wklej tutaj powstały kod."));
 
 const problemList = (messages) => messages.map((m) => el("p", { class: "problem" }, m));
 
@@ -218,38 +219,39 @@ export function addDialog(app, { types = Object.keys(app.catalog.deviceTypes), d
     const spec = app.catalog.deviceTypes[draft.type];
     if (draft.type === "modbus") draft.registerType ??= 3;
     fields.replaceChildren(...[
-      text("label", "Etykieta", "np. Lampa w salonie"),
-      el("label", {}, "Pomieszczenie", selectBox(roomOptions(app), draft.placeId, (v) => { draft.placeId = v; })),
-      el("label", { title: FLOOR_HINT }, "Piętro (nieobowiązkowo, domyślnie z pomieszczenia)",
+      text("label", tr("Etykieta"), tr("np. Lampa w salonie")),
+      el("label", {}, tr("Pomieszczenie"), selectBox(roomOptions(app), draft.placeId, (v) => { draft.placeId = v; })),
+      el("label", { title: FLOOR_HINT }, tr("Piętro (nieobowiązkowo, domyślnie z pomieszczenia)"),
         floorInput({ changed() {} }, draft)),
-      el("label", {}, "Typ", selectBox(types.map((type) => [type, app.catalog.deviceTypes[type].label]),
+      el("label", {}, tr("Typ"), selectBox(types.map((type) => [type, typeName(app.catalog.deviceTypes[type])]),
         draft.type, (type) => { draft.type = type; draw(); })),
+      spec.about ? el("p", { class: "hint" }, spec.about) : null,
       spec.address ? number("address", spec.address) : null,
       spec.number ? number("number", spec.number) : null,
-      draft.type === "modbus" ? el("label", {}, "Rodzaj rejestru",
+      draft.type === "modbus" ? el("label", {}, tr("Rodzaj rejestru"),
         selectBox(app.catalog.registerTypes, draft.registerType, (v) => { draft.registerType = v; })) : null,
-      draft.type === "sonos" ? text("zone", "Nazwa strefy w Sonos", "") : null,
-      ...(draft.type === "roller" ? [["travelUp", "Czas przejazdu w górę, s (nieobowiązkowo)"],
-        ["travelDown", "Czas przejazdu w dół, s (nieobowiązkowo)"]].map(([key, caption]) =>
+      draft.type === "sonos" ? text("zone", tr("Nazwa strefy w Sonos"), "") : null,
+      ...(draft.type === "roller" ? [["travelUp", tr("Czas przejazdu w górę, s (nieobowiązkowo)")],
+        ["travelDown", tr("Czas przejazdu w dół, s (nieobowiązkowo)")]].map(([key, caption]) =>
         el("label", { title: TRAVEL_HINT }, caption, travelInput({ changed() {} }, draft, key))) : []),
     ].filter(Boolean));
   }
   draw();
 
-  dialog("Dodaj urządzenie", el("div", {}, fields, errors), [
-    { label: "Anuluj", run: back },
+  dialog(tr("Dodaj urządzenie"), el("div", {}, fields, errors), [
+    { label: tr("Anuluj"), run: back },
     {
-      label: "Dodaj urządzenie",
+      label: tr("Dodaj urządzenie"),
       primary: true,
       run: () => {
         const spec = app.catalog.deviceTypes[draft.type];
         const wrong = [];
-        if (!draft.label.trim()) wrong.push("Wpisz etykietę");
+        if (!draft.label.trim()) wrong.push(tr("Wpisz etykietę"));
         for (const key of ["address", "number"]) {
           if (!spec[key]) draft[key] = 0;
-          else if (!Number.isInteger(draft[key]) || draft[key] < 0) wrong.push(`${spec[key]}: podaj liczbę od 0`);
+          else if (!Number.isInteger(draft[key]) || draft[key] < 0) wrong.push(tr`${spec[key]}: podaj liczbę od 0`);
         }
-        if (draft.type === "sonos" && !draft.zone?.trim()) wrong.push("Wpisz nazwę strefy");
+        if (draft.type === "sonos" && !draft.zone?.trim()) wrong.push(tr("Wpisz nazwę strefy"));
         if (wrong.length) {
           errors.replaceChildren(...problemList(wrong));
           return false;
@@ -278,17 +280,17 @@ function labelDialog(app, found, room) {
     const where = [spec.address ? draft.address : null, spec.number ? draft.number : null].filter((v) => v !== null);
     return el("div", { class: "row" },
       el("span", { class: "found" }, `${spec.label} ${where.join(", ")}`),
-      el("input", { type: "text", placeholder: "etykieta", oninput: (e) => { draft.label = e.target.value; } }),
+      el("input", { type: "text", placeholder: tr("etykieta"), oninput: (e) => { draft.label = e.target.value; } }),
       selectBox(roomOptions(app), draft.placeId, (v) => { draft.placeId = v; }));
   });
-  dialog("Nazwij urządzenia", el("div", {}, el("div", { class: "scroll" }, rows), errors), [
-    { label: "Anuluj", run: () => true },
+  dialog(tr("Nazwij urządzenia"), el("div", {}, el("div", { class: "scroll" }, rows), errors), [
+    { label: tr("Anuluj"), run: () => true },
     {
-      label: "Dodaj urządzenia",
+      label: tr("Dodaj urządzenia"),
       primary: true,
       run: () => {
         if (drafts.some((d) => !d.label.trim())) {
-          errors.replaceChildren(...problemList(["Każde urządzenie potrzebuje etykiety"]));
+          errors.replaceChildren(...problemList([tr("Każde urządzenie potrzebuje etykiety")]));
           return false;
         }
         app.home.devices.push(...drafts.map((draft) => ({ id: newId("d"), ...draft })));
@@ -303,18 +305,18 @@ function labelDialog(app, found, room) {
 function importDialog(app) {
   let room = roomInFilter(app);
   const area = el("textarea", { class: "code-input", rows: "8", placeholder: "set_output_on(41, 16);\nset_roller_down(11, 1);" });
-  const note = el("p", { class: "hint" }, "W następnym kroku nadasz etykiety.");
+  const note = el("p", { class: "hint" }, tr("W następnym kroku nadasz etykiety."));
   const body = el("div", { class: "form" }, area,
-    el("label", {}, "Pomieszczenie", selectBox(roomOptions(app), room, (v) => { room = v; })), note);
-  dialog("Wklej z konfiguratora", body, [
-    { label: "Anuluj", run: () => true },
+    el("label", {}, tr("Pomieszczenie"), selectBox(roomOptions(app), room, (v) => { room = v; })), note);
+  dialog(tr("Wklej z konfiguratora"), body, [
+    { label: tr("Anuluj"), run: () => true },
     {
-      label: "Dalej",
+      label: tr("Dalej"),
       primary: true,
       run: async () => {
         const { devices } = await api.importDevices(area.value, app.home.devices);
         if (!devices.length) {
-          note.textContent = "Nie znalazłem tu nowych urządzeń. Kod powinien zawierać wywołania typu set_output_on(41, 16).";
+          note.textContent = tr("Nie znalazłem tu nowych urządzeń. Kod powinien zawierać wywołania typu set_output_on(41, 16).");
           return false;
         }
         labelDialog(app, devices, room);
@@ -327,9 +329,9 @@ function importDialog(app) {
 export function removeRoom(app, place, done = () => app.render()) {
   const inside = app.home.devices.filter((d) => d.placeId === place.id).length;
   if (!inside || usedIn(app, place.id).length) return remove(app, "places", place, done);
-  return confirmDialog("Usunąć pomieszczenie?",
-    `„${place.label || "bez nazwy"}” zniknie z listy, a jego urządzenia (${inside}) zostaną bez pomieszczenia.`,
-    "Usuń", () => {
+  return confirmDialog(tr("Usunąć pomieszczenie?"),
+    tr`„${place.label || tr("bez nazwy")}” zniknie z listy, a jego urządzenia (${inside}) zostaną bez pomieszczenia.`,
+    tr("Usuń"), () => {
       for (const device of app.home.devices) if (device.placeId === place.id) changeDevice(app, device, { placeId: "" });
       drop(app, "places", place.id);
       app.changed();
@@ -339,12 +341,12 @@ export function removeRoom(app, place, done = () => app.render()) {
 
 function placesPanel(app) {
   return el("section", { class: "card" },
-    el("h2", {}, "Pomieszczenia"),
-    el("p", { class: "hint" }, "ID piętra i pokoju są widoczne po prawej stronie konfiguratora. Potrzebne dla grup, temperatury pokoju i pięter w symulacji."),
+    el("h2", {}, tr("Pomieszczenia")),
+    el("p", { class: "hint" }, tr("ID piętra i pokoju są widoczne po prawej stronie konfiguratora. Potrzebne dla grup, temperatury pokoju i pięter w symulacji.")),
     app.home.places.map((place) => el("div", { class: "row" },
-      textInput(app, place, "label", "np. Salon", () => redrawDevices()),
-      el("small", {}, "piętro"), numberInput(app, place, "levelId", 31),
-      el("small", {}, "pokój"), numberInput(app, place, "roomId", 31),
+      textInput(app, place, "label", tr("np. Salon"), () => redrawDevices()),
+      el("small", {}, tr("piętro")), numberInput(app, place, "levelId", 31),
+      el("small", {}, tr("pokój")), numberInput(app, place, "roomId", 31),
       removeButton(() => removeRoom(app, place)))),
     el("button", {
       class: "button",
@@ -353,7 +355,7 @@ function placesPanel(app) {
         app.changed();
         app.render();
       },
-    }, "Dodaj pomieszczenie"));
+    }, tr("Dodaj pomieszczenie")));
 }
 
 export function nextSlot(home, start) {
@@ -368,16 +370,16 @@ export function nextSlot(home, start) {
 
 function variablesPanel(app) {
   return el("section", { class: "card" },
-    el("h2", {}, "Zmienne"),
-    el("p", { class: "hint" }, "Numer musi być wolny w istniejących skryptach. Trwała zmienna przeżywa restart systemu."),
+    el("h2", {}, tr("Zmienne")),
+    el("p", { class: "hint" }, tr("Numer musi być wolny w istniejących skryptach. Trwała zmienna przeżywa restart systemu.")),
     app.home.variables.map((variable) => el("div", { class: "row" },
-      textInput(app, variable, "label", "np. Tryb urlop"),
+      textInput(app, variable, "label", tr("np. Tryb urlop")),
       el("small", {}, "numer"), numberInput(app, variable, "slot"),
       el("label", { class: "check" }, el("input", {
         type: "checkbox",
         checked: variable.persistent,
         onchange: (event) => { variable.persistent = event.target.checked; app.changed(); },
-      }), "trwała"),
+      }), tr("trwała")),
       removeButton(() => remove(app, "variables", variable)))),
     el("button", {
       class: "button",
@@ -386,12 +388,12 @@ function variablesPanel(app) {
         app.changed();
         app.render();
       },
-    }, "Dodaj zmienną"));
+    }, tr("Dodaj zmienną")));
 }
 
 // ---- read-only view, editing on a copy, saving after a summary
 
-const SECTIONS = [["devices", "Urządzenia"], ["places", "Pomieszczenia"], ["variables", "Zmienne"]];
+const SECTIONS = [["devices", tr("Urządzenia")], ["places", tr("Pomieszczenia")], ["variables", tr("Zmienne")]];
 
 let editor = null; // the edited copy; null means read-only
 
@@ -413,7 +415,7 @@ export function addEntries(app, added) {
 }
 
 const signature = (entry) => JSON.stringify(Object.keys(entry).sort().map((key) => [key, entry[key]]));
-const nameOf = (entry) => entry.label || "bez nazwy";
+const nameOf = (entry) => entry.label || tr("bez nazwy");
 
 // What differs between the saved data and the copy being edited.
 function differences(app) {
@@ -431,16 +433,16 @@ function differences(app) {
   }).filter((d) => d.added.length || d.removed.length || d.changed.length);
 }
 
-const describe = (difference) => [["dodane", difference.added], ["usunięte", difference.removed],
-  ["zmienione", difference.changed]]
+const describe = (difference) => [[tr("dodane"), difference.added], [tr("usunięte"), difference.removed],
+  [tr("zmienione"), difference.changed]]
   .filter(([, list]) => list.length)
   .map(([word, list]) => `${word}: ${list.map(nameOf).join(", ")}`);
 
 function pendingText(app) {
   const all = differences(app);
-  if (!all.length) return "Tryb edycji, bez zmian.";
+  if (!all.length) return tr("Tryb edycji, bez zmian.");
   const count = (key) => all.reduce((sum, d) => sum + d[key].length, 0);
-  return `Niezapisane: dodane ${count("added")}, usunięte ${count("removed")}, zmienione ${count("changed")}.`;
+  return tr`Niezapisane: dodane ${count("added")}, usunięte ${count("removed")}, zmienione ${count("changed")}.`;
 }
 
 function startEditing(app) {
@@ -469,18 +471,18 @@ function stopEditing(app) {
 
 function cancelEditing(app) {
   if (!differences(app).length) return stopEditing(app);
-  return confirmDialog("Porzucić zmiany?", "Niezapisane zmiany w urządzeniach, pomieszczeniach i zmiennych przepadną.",
-    "Porzuć zmiany", () => stopEditing(app));
+  return confirmDialog(tr("Porzucić zmiany?"), tr("Niezapisane zmiany w urządzeniach, pomieszczeniach i zmiennych przepadną."),
+    tr("Porzuć zmiany"), () => stopEditing(app));
 }
 
 function problemsOnSave(app, all) {
   const messages = [];
-  if (editor.home.devices.some((d) => !d.label.trim())) messages.push("Każde urządzenie potrzebuje etykiety.");
+  if (editor.home.devices.some((d) => !d.label.trim())) messages.push(tr("Każde urządzenie potrzebuje etykiety."));
   // A script may have started using something after it was deleted here.
   for (const difference of all) {
     for (const entry of difference.removed) {
       const users = usedIn(app, entry.id);
-      if (users.length) messages.push(`„${nameOf(entry)}” jest używane w skryptach: ${users.join(", ")}.`);
+      if (users.length) messages.push(tr`„${nameOf(entry)}” jest używane w skryptach: ${users.join(", ")}.`);
     }
   }
   return messages;
@@ -491,15 +493,15 @@ function saveEditing(app) {
   if (!all.length) return stopEditing(app);
   const messages = problemsOnSave(app, all);
   if (messages.length) {
-    return dialog("Nie można zapisać", el("div", {}, problemList(messages)),
-      [{ label: "Wróć do edycji", primary: true, run: () => true }]);
+    return dialog(tr("Nie można zapisać"), el("div", {}, problemList(messages)),
+      [{ label: tr("Wróć do edycji"), primary: true, run: () => true }]);
   }
   const summary = el("div", { class: "scroll" }, all.map((difference) => el("div", {},
     el("h3", {}, difference.title), describe(difference).map((line) => el("p", {}, line)))));
-  return dialog("Zapisać zmiany?", summary, [
-    { label: "Wróć do edycji", run: () => true },
+  return dialog(tr("Zapisać zmiany?"), summary, [
+    { label: tr("Wróć do edycji"), run: () => true },
     {
-      label: "Zapisz zmiany",
+      label: tr("Zapisz zmiany"),
       primary: true,
       run: () => {
         for (const [section] of SECTIONS) app.home[section] = editor.home[section];
@@ -521,21 +523,21 @@ function readOnly(app) {
     const where = [["address", device.address], ["number", device.number]]
       .filter(([key]) => spec[key]).map(([key, value]) => `${spec[key].toLowerCase()} ${value}`).join(", ");
     const travel = device.type === "roller" && device.travelUp && device.travelDown
-      ? `góra ${device.travelUp} s, dół ${device.travelDown} s` : "";
-    return cells(nameOf(device), spec.label, where, device.zone || travel,
-      device.floor === undefined ? "" : `piętro ${device.floor}`);
+      ? tr`góra ${device.travelUp} s, dół ${device.travelDown} s` : "";
+    return cells(nameOf(device), typeName(spec), where, device.zone || travel,
+      device.floor === undefined ? "" : tr`piętro ${device.floor}`);
   };
 
   return [
     el("div", { class: "columns" },
-      el("section", { class: "card" }, el("h2", {}, "Pomieszczenia"), places.length
-        ? table(places.map((p) => cells(nameOf(p), `piętro ${p.levelId}`, `pokój ${p.roomId}`)))
-        : el("p", { class: "empty" }, "Brak. Kliknij „Edytuj”, żeby dodać.")),
-      el("section", { class: "card" }, el("h2", {}, "Zmienne"), variables.length
-        ? table(variables.map((v) => cells(nameOf(v), `numer ${v.slot}`, v.persistent ? "trwała" : "do restartu")))
-        : el("p", { class: "empty" }, "Brak."))),
-    el("section", { class: "card wide" }, el("h2", {}, "Urządzenia"),
-      deviceList(app, 5, deviceCells, "Brak. Kliknij „Edytuj”, żeby dodać.")),
+      el("section", { class: "card" }, el("h2", {}, tr("Pomieszczenia")), places.length
+        ? table(places.map((p) => cells(nameOf(p), tr`piętro ${p.levelId}`, tr`pokój ${p.roomId}`)))
+        : el("p", { class: "empty" }, tr("Brak. Kliknij „Edytuj”, żeby dodać."))),
+      el("section", { class: "card" }, el("h2", {}, tr("Zmienne")), variables.length
+        ? table(variables.map((v) => cells(nameOf(v), tr`numer ${v.slot}`, v.persistent ? tr("trwała") : tr("do restartu"))))
+        : el("p", { class: "empty" }, tr("Brak.")))),
+    el("section", { class: "card wide" }, el("h2", {}, tr("Urządzenia")),
+      deviceList(app, 5, deviceCells, tr("Brak. Kliknij „Edytuj”, żeby dodać."))),
   ];
 }
 
@@ -546,11 +548,11 @@ function editable(app) {
     el("div", { class: "columns" }, placesPanel(app), variablesPanel(app)),
     el("section", { class: "card wide" },
       el("div", { class: "card-head" },
-        el("h2", {}, "Urządzenia"),
+        el("h2", {}, tr("Urządzenia")),
         el("button", { class: "button primary", onclick: () => importDialog(app) },
-          "Wklej z konfiguratora"),
+          tr("Wklej z konfiguratora")),
         el("button", { class: "button", onclick: () => addDialog(app) },
-          "Dodaj urządzenie")),
+          tr("Dodaj urządzenie"))),
       list),
   ];
 }
@@ -558,15 +560,15 @@ function editable(app) {
 export function renderDevices(root, app) {
   if (!editor) {
     root.replaceChildren(el("div", { class: "mode-bar" },
-      el("span", {}, "Podgląd. Nic tu nie zmienisz przypadkiem."),
-      el("button", { class: "button primary", onclick: () => startEditing(app) }, "Edytuj")), ...readOnly(app));
+      el("span", {}, tr("Podgląd. Nic tu nie zmienisz przypadkiem.")),
+      el("button", { class: "button primary", onclick: () => startEditing(app) }, tr("Edytuj"))), ...readOnly(app));
     return;
   }
   editor.status = el("span", {}, pendingText(app));
   root.replaceChildren(el("div", { class: "mode-bar editing" },
     editor.status,
-    el("button", { class: "button", onclick: () => cancelEditing(app) }, "Anuluj"),
-    el("button", { class: "button primary", onclick: () => saveEditing(app) }, "Zapisz zmiany")),
+    el("button", { class: "button", onclick: () => cancelEditing(app) }, tr("Anuluj")),
+    el("button", { class: "button primary", onclick: () => saveEditing(app) }, tr("Zapisz zmiany"))),
   ...editable(editor));
 }
 

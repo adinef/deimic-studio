@@ -2,6 +2,7 @@
 // Rooms have x, z of their middle on their floor; things have x, z from the middle of their room.
 // layout: what the user arranged by hand. rooms: { key: [x, z] }, items: { key: [x, z] },
 // looks: { room key: { width, depth, wall, floor } }, furniture: [{ id, kind, room, turn }]
+import { tr } from "./i18n.js";
 
 export const GRID = 0.5;
 export const DEPTH = 5; // of a room, unless the user made it longer
@@ -20,11 +21,11 @@ export const FURNITURE = { sofa: [2, 0.9], table: [1, 0.6], dining: [1.5, 1.5], 
   desk: [1.5, 1.3], tub: [1.8, 0.8], basin: [0.6, 0.5], plant: [0.5, 0.5] };
 
 // What the user can choose: name: [caption, colour, texture]
-export const FLOORS = { oak: ["Jasne drewno", "#d9b483", "wood"], walnut: ["Ciemne drewno", "#9b7350", "wood"],
-  white: ["Jasne płytki", "#dbe6e8", "ceramic"], slate: ["Ciemne płytki", "#7e8b92", "ceramic"],
-  carpet: ["Szara wykładzina", "#a3a7ab", "plaster"], concrete: ["Bruk", "#d0c9bb", "paving"] };
-export const WALLS = { cream: ["Kremowe", "#f1ede2"], grey: ["Szare", "#c3c8ca"], blue: ["Niebieskie", "#a9c8de"],
-  green: ["Zielone", "#b4cda4"], yellow: ["Żółte", "#f0d894"], brick: ["Ceglane", "#d39a80"] };
+export const FLOORS = { oak: [tr("Jasne drewno"), "#d9b483", "wood"], walnut: [tr("Ciemne drewno"), "#9b7350", "wood"],
+  white: [tr("Jasne płytki"), "#dbe6e8", "ceramic"], slate: [tr("Ciemne płytki"), "#7e8b92", "ceramic"],
+  carpet: [tr("Szara wykładzina"), "#a3a7ab", "plaster"], concrete: [tr("Bruk"), "#d0c9bb", "paving"] };
+export const WALLS = { cream: [tr("Kremowe"), "#f1ede2"], grey: [tr("Szare"), "#c3c8ca"], blue: [tr("Niebieskie"), "#a9c8de"],
+  green: [tr("Zielone"), "#b4cda4"], yellow: [tr("Żółte"), "#f0d894"], brick: [tr("Ceglane"), "#d39a80"] };
 
 const snap = (value, grid = GRID) => Math.round(value / grid) * grid;
 const clamp = (value, low, high) => (low > high ? 0 : Math.min(high, Math.max(low, value)));

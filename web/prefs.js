@@ -1,4 +1,5 @@
 // How the page is laid out: kept per browser, apart from the data of the home.
+import { tr } from "./i18n.js";
 import { el } from "./ui.js";
 
 const KEY = "deimic-studio-ui";
@@ -42,7 +43,7 @@ export function resizer({ target, name, axis, direction, min, max, title }) {
     tabindex: "0",
     "aria-label": title,
     "aria-orientation": vertical ? "horizontal" : "vertical",
-    title: `${title}. Podwójne kliknięcie przywraca rozmiar.`,
+    title: tr`${title}. Podwójne kliknięcie przywraca rozmiar.`,
     ondblclick: () => remember(null),
     onkeydown: (event) => {
       const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];

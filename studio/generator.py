@@ -8,6 +8,7 @@ import math
 import re
 import unicodedata
 
+from studio.i18n import tr
 from studio import catalog
 from studio.minify import minify
 from studio.validation import validate_script
@@ -483,7 +484,7 @@ class _Script:
             return self.item("devices", value)["label"]
         if kind == "devices":
             names = [self.item("devices", device_id)["label"] for device_id in value]
-            return ", ".join(names) if len(names) < 5 else f"{', '.join(names[:3])} i {len(names) - 3} innych"
+            return ", ".join(names) if len(names) < 5 else tr("{0} i {1} innych", ', '.join(names[:3]), len(names) - 3)
         if kind == "variable":
             return self.item("variables", value)["label"]
         if kind == "place":
@@ -491,22 +492,22 @@ class _Script:
         if kind == "number":
             return js_number(value)
         if kind == "select":
-            return next(label for option, label in field["options"] if option == value)
+            return tr(next(label for option, label in field["options"] if option == value))
         if kind == "flag":
-            return field["label"] if value else ""
+            return tr(field["label"]) if value else ""
         if kind == "color":
             red, green, blue = _rgb_levels(value)
             return f"{value} (R {red}%, G {green}%, B {blue}%)"
         if kind == "code":
             return ""
         if kind == "weekdays":
-            return ", ".join(label for day, label in _WEEKDAYS if day in value)
+            return ", ".join(tr(label) for day, label in _WEEKDAYS if day in value)
         if kind == "multi":
-            return ", ".join(label for option, label in field["options"] if option in value) or "wszystkie"
+            return ", ".join(tr(label) for option, label in field["options"] if option in value) or tr("wszystkie")
         if kind == "places":
-            return ", ".join(self.item("places", place)["label"] for place in value) or "wszystkie"
+            return ", ".join(self.item("places", place)["label"] for place in value) or tr("wszystkie")
         if kind == "floors":
-            return ", ".join(js_number(floor) for floor in value) or "wszystkie"
+            return ", ".join(js_number(floor) for floor in value) or tr("wszystkie")
         text = " ".join(str(value).split())
         return text if len(text) <= _LONGEST_TEXT else text[:_LONGEST_TEXT] + "..."
 
@@ -514,19 +515,20 @@ class _Script:
         """The sentence from the tile with its fields filled in."""
         spec = self.specs[tile["kind"]]
         fields = {field["name"]: field for field in spec["fields"]}
+        own = tile["kind"] in self.blocks  # its sentence holds words of the user
         return _FIELD.sub(
             lambda match: self._spoken(fields[match[1]], tile["params"][match[1]])
-            if match[1] in fields else match[0], spec["sentence"])
+            if match[1] in fields else match[0], spec["sentence"] if own else tr(spec["sentence"]))
 
     def describe(self, tile):
         """In the full mode puts a line saying what the tile does above its code."""
         if self.comments != "full":
             return
         if tile["kind"] in ("if", "while"):
-            joiner = " ORAZ " if tile["params"]["match"] == "all" else " LUB "
+            joiner = tr(" ORAZ ") if tile["params"]["match"] == "all" else tr(" LUB ")
             text = joiner.join(self.sentence(c) for c in tile["conditions"])
-            text = (f"Jeżeli: {text}" if tile["kind"] == "if"
-                    else f"Powtarzaj najwyżej {tile['params']['limit']} razy, dopóki: {text}")
+            text = (tr("Jeżeli: {0}", text) if tile["kind"] == "if"
+                    else tr("Powtarzaj najwyżej {0} razy, dopóki: {1}", tile['params']['limit'], text))
         else:
             text = self.sentence(tile)
         self.add(f"// {ascii_comment(text)}", tile.get("id"))
@@ -542,7 +544,7 @@ class _Script:
         tile_id, kind = tile.get("id"), tile.get("kind")
         own = [tile_id] + [c.get("id") for c in tile.get("conditions") or []]
         if broken.intersection(own):
-            self.add("// ! pominieto niekompletny kafelek", tile_id)
+            self.add(tr("// ! pominieto niekompletny kafelek"), tile_id)
             return
         self.describe(tile)
         if kind == "if":
@@ -644,7 +646,7 @@ class _Script:
         if tile.get("else"):
             self.add("} else {", tile_id)
             if self.comments == "full":
-                self.add("  // W przeciwnym razie", tile_id)
+                self.add(tr("  // W przeciwnym razie"), tile_id)
             if apart:
                 self.depth += 1
                 self.add(f"if ({valid(reads)}) {{", tile_id)

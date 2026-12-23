@@ -1,16 +1,17 @@
 // The tile editor: script list, palette, rail with tiles and the live code.
+import { tr } from "./i18n.js";
 import * as api from "./api.js";
 import { allSpecs, blockDialog } from "./blocks.js";
 import { createCodePanel } from "./codepanel.js";
 import { addDialog, addEntries, nextSlot, walk } from "./devices.js";
-import { deviceName, deviceSelect, pickDevices } from "./picker.js";
+import { deviceName, deviceSelect, pickDevices, plain } from "./picker.js";
 import { prefs, resizer, savePrefs } from "./prefs.js";
 import { confirmDialog, dialog, el, newId, selectBox } from "./ui.js";
 
-const WEEKDAYS = [[1, "pn"], [2, "wt"], [3, "śr"], [4, "cz"], [5, "pt"], [6, "so"], [0, "nd"]];
+const WEEKDAYS = [[1, tr("pn")], [2, tr("wt")], [3, tr("śr")], [4, tr("cz")], [5, tr("pt")], [6, tr("so")], [0, tr("nd")]];
 const BODY = ["logic", "action"];
-const CATEGORIES = [["logic", "Logika", "Steruje przebiegiem skryptu"], ["condition", "Warunki", "Sprawdzają, wchodzą do „Jeżeli”"],
-  ["action", "Polecenia", "Coś robią"]];
+const CATEGORIES = [["logic", tr("Logika"), tr("Steruje przebiegiem skryptu")], ["condition", tr("Warunki"), tr("Sprawdzają, wchodzą do „Jeżeli”")],
+  ["action", tr("Polecenia"), tr("Coś robią")]];
 const MANY_DEVICES = 12; // from here on a tile also offers the searchable popup
 
 let app;
@@ -23,7 +24,7 @@ let generateTimer = null;
 let generation = 0;
 // On a narrow screen one panel is shown at a time; the same width is in style.css.
 const PHONE = window.matchMedia("(max-width: 1000px)");
-const PANELS = [["tiles", "+ Kafelki"], ["script", "Skrypt"], ["code", "JavaScript"]];
+const PANELS = [["tiles", tr("+ Kafelki")], ["script", tr("Skrypt")], ["code", "JavaScript"]];
 let panel = "script";
 let aim = null; // { owner, name }: the empty place that was tapped, waiting for a tile
 let barOpen = false;
@@ -250,11 +251,11 @@ function fieldControl(tile, field) {
       const addOne = () => addDialog(app, { types: field.deviceTypes,
         done: (device) => setParam(tile, field.name, device.id, true) });
       const list = deviceSelect(app, fitting, value,
-        `wybierz: ${field.deviceTypes.map((t) => app.catalog.deviceTypes[t].label.toLowerCase()).join(" lub ")}`,
+        tr`wybierz: ${field.deviceTypes.map((t) => app.catalog.deviceTypes[t].label.toLowerCase()).join(tr(" lub "))}`,
         (id) => setParam(tile, field.name, id, true), common, addOne);
       if (fitting.length < MANY_DEVICES) return list;
       return el("span", { class: "device-choice" }, list, el("button", {
-        class: "tool", title: "Szukaj urządzenia",
+        class: "tool", title: tr("Szukaj urządzenia"),
         onclick: () => pickDevices(app, { devices: fitting, selected: [value], multiple: false, add: addOne,
           done: ([id]) => { if (id) setParam(tile, field.name, id, true); } }),
       }, "⌕"));
@@ -265,20 +266,20 @@ function fieldControl(tile, field) {
       return el("button", {
         ...common, class: "button many", title: names.join(", ") || null,
         onclick: () => pickMany(tile, field, value),
-      }, names.length ? `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` i ${names.length - 3} więcej` : ""}`
-        : "wybierz urządzenia");
+      }, names.length ? `${names.slice(0, 3).join(", ")}${names.length > 3 ? tr` i ${names.length - 3} więcej` : ""}`
+        : tr("wybierz urządzenia"));
     }
     case "variable":
-      return choice(tile, field, app.home.variables.map((v) => [v.id, v.label || `nr ${v.slot}`]), "wybierz zmienną");
+      return choice(tile, field, app.home.variables.map((v) => [v.id, v.label || tr`nr ${v.slot}`]), tr("wybierz zmienną"));
     case "place":
-      return choice(tile, field, app.home.places.map((p) => [p.id, p.label]), "wybierz pokój");
+      return choice(tile, field, app.home.places.map((p) => [p.id, p.label]), tr("wybierz pokój"));
     case "places":
       return app.home.places.length
         ? chips(tile, field.name, app.home.places.map((p) => [p.id, p.label]))
-        : el("em", {}, "wszystkie");
+        : el("em", {}, tr("wszystkie"));
     case "floors": {
       const floors = [...new Set(app.home.places.map((p) => p.levelId))].sort((a, b) => a - b);
-      return floors.length ? chips(tile, field.name, floors.map((f) => [f, String(f)])) : el("em", {}, "wszystkie");
+      return floors.length ? chips(tile, field.name, floors.map((f) => [f, String(f)])) : el("em", {}, tr("wszystkie"));
     }
     case "multi":
       return chips(tile, field.name, field.options);
@@ -288,7 +289,7 @@ function fieldControl(tile, field) {
       // With one condition "all" and "any" mean the same, so the choice waits for the second one.
       if (field.name === "match" && tile.conditions?.length < 2) {
         return selectBox(field.options, value, () => {}, { ...common, disabled: true,
-          title: "Wybór ma znaczenie od dwóch warunków. Dodaj drugi, aby go odblokować." });
+          title: tr("Wybór ma znaczenie od dwóch warunków. Dodaj drugi, aby go odblokować.") });
       }
       return selectBox(field.options, value, (picked) => setParam(tile, field.name, picked, true), common);
     case "number":
@@ -338,8 +339,8 @@ function sentence(tile, definition) {
 }
 
 function conditionsTitle(tile) {
-  if (tile.conditions.length < 2) return "warunki";
-  return tile.params.match === "any" ? "warunki: wystarczy jeden z nich (LUB)" : "warunki: muszą być spełnione wszystkie (ORAZ)";
+  if (tile.conditions.length < 2) return tr("warunki");
+  return tile.params.match === "any" ? tr("warunki: wystarczy jeden z nich (LUB)") : tr("warunki: muszą być spełnione wszystkie (ORAZ)");
 }
 
 function tileNode(tile) {
@@ -363,7 +364,7 @@ function tileNode(tile) {
   },
   el("div", { class: "face" },
     el("span", {
-      class: "grip", title: "Przeciągnij", draggable: "true",
+      class: "grip", title: tr("Przeciągnij"), draggable: "true",
       ondragstart: (event) => {
         dragged = { id: tile.id };
         event.dataTransfer.setData("text/plain", tile.id);
@@ -372,24 +373,24 @@ function tileNode(tile) {
     }),
     el("div", { class: "sentence" }, sentence(tile, definition)),
     el("div", { class: "tools" },
-      tool("↑", "Przesuń w górę", () => moveTile(tile.id, -1), "move"),
-      tool("↓", "Przesuń w dół", () => moveTile(tile.id, 1), "move"),
-      tool("⧉", "Duplikuj", () => duplicate(tile.id)),
-      tool("✕", "Usuń", () => removeTile(tile.id)))),
+      tool("↑", tr("Przesuń w górę"), () => moveTile(tile.id, -1), "move"),
+      tool("↓", tr("Przesuń w dół"), () => moveTile(tile.id, 1), "move"),
+      tool("⧉", tr("Duplikuj"), () => duplicate(tile.id)),
+      tool("✕", tr("Usuń"), () => removeTile(tile.id)))),
   definition.hint ? el("p", { class: "hint tile-hint" }, definition.hint) : "",
   el("div", { class: "messages" }));
 
   if (definition.containers.includes("conditions")) {
     node.append(el("div", { class: "branch conditions" }, el("h4", {}, conditionsTitle(tile)),
-      listNode(tile, "conditions", "Przeciągnij tu warunek")));
+      listNode(tile, "conditions", tr("Przeciągnij tu warunek"))));
   }
   if (definition.containers.includes("then")) {
     node.append(el("div", { class: "branch" },
-      tile.conditions ? el("h4", {}, tile.kind === "if" ? "to" : "powtarzaj") : null, listNode(tile, "then", "Przeciągnij tu działanie")));
+      tile.conditions ? el("h4", {}, tile.kind === "if" ? "to" : tr("powtarzaj")) : null, listNode(tile, "then", tr("Przeciągnij tu działanie"))));
   }
   if (definition.containers.includes("else")) {
     node.append(el("div", { class: "branch" },
-      el("h4", {}, "w przeciwnym razie"), listNode(tile, "else", "nic (możesz coś tu przeciągnąć)")));
+      el("h4", {}, tr("w przeciwnym razie")), listNode(tile, "else", tr("nic (możesz coś tu przeciągnąć)"))));
   }
   return node;
 }
@@ -442,7 +443,7 @@ function listNode(owner, name, placeholder) {
       aim = { owner: selected, name };
       showPanel("tiles");
     },
-  }, PHONE.matches ? `Dotknij, aby dodać ${name === "conditions" ? "warunek" : "kafelek"}` : placeholder));
+  }, PHONE.matches ? tr`Dotknij, aby dodać ${name === "conditions" ? tr("warunek") : tr("kafelek")}` : placeholder));
 }
 
 function markSelected() {
@@ -506,7 +507,7 @@ function renderRail() {
   if (!script()) return;
   const scroll = nodes.rail.scrollTop;
   nodes.rail.replaceChildren(el("div", { class: "din" }, listNode(null, "root",
-    "Pusta szyna. Przeciągnij kafelek z lewej albo kliknij go.")));
+    tr("Pusta szyna. Przeciągnij kafelek z lewej albo kliknij go."))));
   nodes.rail.scrollTop = scroll;
   if (result) showProblems();
 }
@@ -523,12 +524,12 @@ function editBlock(block) {
 function renderPalette() {
   const wanted = filter.trim().toLowerCase();
   const all = allSpecs(app);
-  const categories = new Map([["Własne", ""], ...all.filter((t) => !t.block).map((t) => [t.group, t.category])]);
+  const categories = new Map([[tr("Własne"), ""], ...all.filter((t) => !t.block).map((t) => [t.group, t.category])]);
   const names = [...categories.keys()];
   const picked = prefs.groups.filter((name) => names.includes(name));
   const toggle = (next) => { prefs.groups = next; savePrefs(); renderPalette(); };
   nodes.groups.replaceChildren(
-    el("button", { class: picked.length ? "chip" : "chip on", onclick: () => toggle([]) }, "Wszystkie"),
+    el("button", { class: picked.length ? "chip" : "chip on", onclick: () => toggle([]) }, tr("Wszystkie")),
     ...names.map((name) => el("button", {
       class: `chip ${categories.get(name)}${picked.includes(name) ? " on" : ""}`,
       "aria-pressed": String(picked.includes(name)),
@@ -546,7 +547,7 @@ function renderPalette() {
   }, tile.title);
   const entry = (tile) => (tile.block
     ? el("div", { class: "own" }, stock(tile),
-      el("button", { class: "tool", title: "Edytuj blok", onclick: () => editBlock(tile.block) }, "✎"))
+      el("button", { class: "tool", title: tr("Edytuj blok"), onclick: () => editBlock(tile.block) }, "✎"))
     : stock(tile));
 
   const sections = CATEGORIES.map(([category, title, about]) => {
@@ -569,8 +570,8 @@ function renderPalette() {
         ...tiles.filter((tile) => tile.group === group).map(entry)]).flat() : null);
   }).filter(Boolean);
   nodes.tiles.replaceChildren(
-    ...(sections.length ? sections : [el("p", { class: "empty" }, "Nic nie pasuje do filtra.")]),
-    el("button", { class: "button new-block", onclick: () => editBlock(null) }, "Nowy własny blok"));
+    ...(sections.length ? sections : [el("p", { class: "empty" }, tr("Nic nie pasuje do filtra."))]),
+    el("button", { class: "button new-block", onclick: () => editBlock(null) }, tr("Nowy własny blok")));
 }
 
 // Redraw after a structural change.
@@ -623,34 +624,34 @@ function applyCode(read) {
     selected = null;
     const count = [];
     walk(read.tiles, (tile) => count.push(tile));
-    const parts = [`Odtworzono ${pieces(count.length, "kafelek", "kafelki", "kafelków")}.`];
-    if (fresh.length) parts.push(`Dodano: ${fresh.map((entry) => entry.label).join(", ")}.`);
+    const parts = [tr`Odtworzono ${pieces(count.length, tr("kafelek"), tr("kafelki"), tr("kafelków"))}.`];
+    if (fresh.length) parts.push(tr`Dodano: ${fresh.map((entry) => entry.label).join(", ")}.`);
     if (read.own.length) {
-      parts.push(`Bez odpowiednika, więc zostały jako „Własny kod”: linia ${read.own.map((own) => own.line).join(", ")}.`);
+      parts.push(tr`Bez odpowiednika, więc zostały jako „Własny kod”: linia ${read.own.map((own) => own.line).join(", ")}.`);
     }
     if (!read.exact) {
-      parts.push("Kafelki dają trochę inny kod niż wklejony, np. sprawdzają, czy odczyt się udał. Przejrzyj go przed użyciem.");
+      parts.push(tr("Kafelki dają trochę inny kod niż wklejony, np. sprawdzają, czy odczyt się udał. Przejrzyj go przed użyciem."));
     }
     codePanel.finishEditing(parts);
     commit();
     if (PHONE.matches) showPanel("script");
   };
   if (!fresh.length) return put();
-  const roomChoice = [["", "bez pomieszczenia"], ...app.home.places.map((p) => [p.id, p.label || "bez nazwy"])];
-  const error = el("p", { class: "problem", hidden: true }, "Każda pozycja potrzebuje nazwy.");
+  const roomChoice = [["", tr("bez pomieszczenia")], ...app.home.places.map((p) => [p.id, p.label || tr("bez nazwy")])];
+  const error = el("p", { class: "problem", hidden: true }, tr("Każda pozycja potrzebuje nazwy."));
   const kind = (entry) => (entry.type ? app.catalog.deviceTypes[entry.type].label
-    : entry.slot !== undefined ? "Zmienna" : "Pomieszczenie");
+    : entry.slot !== undefined ? tr("Zmienna") : tr("Pomieszczenie"));
   const where = (entry) => (entry.type ? [app.catalog.deviceTypes[entry.type].address && entry.address,
     app.catalog.deviceTypes[entry.type].number && entry.number].filter((v) => v !== null).join(", ")
     : entry.slot ?? `${entry.levelId}, ${entry.roomId}`);
-  return dialog("Nazwij nowe pozycje", el("div", {},
-    el("p", { class: "hint" }, "Tych rzeczy z kodu nie ma jeszcze w zakładce Urządzenia. Dodam je tam."),
+  return dialog(tr("Nazwij nowe pozycje"), el("div", {},
+    el("p", { class: "hint" }, tr("Tych rzeczy z kodu nie ma jeszcze w zakładce Urządzenia. Dodam je tam.")),
     el("div", { class: "scroll" }, fresh.map((entry) => el("div", { class: "row" },
       el("span", { class: "found" }, `${kind(entry)} ${where(entry)}`),
       el("input", { type: "text", value: entry.label, oninput: (e) => { entry.label = e.target.value; } }),
       entry.type ? selectBox(roomChoice, entry.placeId, (room) => { entry.placeId = room; }) : null))), error), [
-    { label: "Anuluj", run: () => true },
-    { label: "Dodaj i odtwórz kafelki", primary: true, run: () => {
+    { label: tr("Anuluj"), run: () => true },
+    { label: tr("Dodaj i odtwórz kafelki"), primary: true, run: () => {
       error.hidden = fresh.every((entry) => entry.label.trim());
       if (error.hidden) put();
       return error.hidden;
@@ -687,43 +688,85 @@ function showPanel(name) {
   layout();
 }
 
+// The list of scripts, opened by a button: any number of them takes the same place in the bar.
+function scriptPicker() {
+  const list = el("div", { class: "script-list", role: "listbox", "aria-label": tr("Skrypty") });
+  const choose = (id) => { scriptId = id; selected = null; app.render(); };
+  const draw = () => {
+    const parts = plain(search.value).split(/\s+/);
+    const found = app.home.scripts.filter((s) => parts.every((word) => plain(`${s.name} ${s.runNote || ""}`).includes(word)));
+    list.replaceChildren(...found.length ? found.map((s) => el("button", {
+      class: "script-row", role: "option", "aria-selected": String(s.id === scriptId), onclick: () => choose(s.id),
+    }, s.name || tr("bez nazwy"), s.runNote ? el("small", {}, s.runNote) : null)) : [el("p", { class: "empty" }, tr("Nic nie pasuje."))]);
+  };
+  const search = el("input", { type: "search", placeholder: tr("Szukaj skryptu"), "aria-label": tr("Szukaj skryptu"), oninput: () => draw() });
+  const panel = el("div", { class: "script-menu", hidden: true }, search, list);
+  const open = (shown) => {
+    panel.hidden = !shown;
+    button.setAttribute("aria-expanded", String(shown));
+    if (!shown) return;
+    search.value = "";
+    draw();
+    if (!PHONE.matches) search.focus(); // on a phone the keyboard would cover the list
+    list.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
+  };
+  const button = el("button", { class: "button script-open", title: tr("Wybierz skrypt"), "aria-expanded": "false",
+    onclick: () => open(panel.hidden) }, `${tr("Skrypty")} (${app.home.scripts.length}) ▾`);
+  return el("div", {
+    class: "script-picker",
+    onfocusout: (event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) open(false); },
+    onkeydown: (event) => {
+      if (panel.hidden) return;
+      const rows = [...list.querySelectorAll(".script-row")];
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (event.key === "Escape") { open(false); button.focus(); }
+      if (event.key === "Enter" && event.target === search) rows[0]?.click();
+      if (!step) return;
+      event.preventDefault();
+      (rows[rows.indexOf(document.activeElement) + step] || search).focus();
+    },
+  }, button, panel);
+}
+
+document.addEventListener("click", (event) => {
+  const menu = document.querySelector(".script-menu:not([hidden])");
+  if (menu && !event.target.closest(".script-picker")) menu.previousElementSibling.click();
+});
+
 function scriptBar() {
   const current = script();
-  const templates = [["", "Z szablonu…"], ...app.catalog.templates.map((t, i) => [i, t.name])];
+  const templates = [["", tr("Z szablonu…")], ...app.catalog.templates.map((t, i) => [i, t.name])];
   const bar = el("div", { class: `script-bar${barOpen ? " open" : ""}` },
-    el("div", { class: "script-list" }, app.home.scripts.map((s) => el("button", {
-      class: s.id === scriptId ? "pill on" : "pill",
-      onclick: () => { scriptId = s.id; selected = null; app.render(); },
-    }, s.name || "bez nazwy"))),
-    el("button", { class: "button", onclick: () => addScript(`Skrypt ${app.home.scripts.length + 1}`) }, "Nowy skrypt"),
+    app.home.scripts.length ? scriptPicker() : null,
+    el("button", { class: "button", onclick: () => addScript(tr`Skrypt ${app.home.scripts.length + 1}`) }, tr("Nowy skrypt")),
     selectBox(templates, "", (index) => {
       if (index !== "") addScript(app.catalog.templates[index].name, app.catalog.templates[index]);
     }, { class: current ? "more" : "" }),
     current ? [
       el("input", {
-        type: "text", class: "name", value: current.name, placeholder: "nazwa skryptu",
+        type: "text", class: "name", value: current.name, placeholder: tr("nazwa skryptu"),
         oninput: (e) => { current.name = e.target.value; app.changed(); scheduleGenerate(); },
         onchange: () => app.render(),
       }),
       el("input", {
-        type: "text", class: "note more", value: current.runNote, placeholder: "kiedy uruchamiać (notatka dla Ciebie)",
+        type: "text", class: "note more", value: current.runNote, placeholder: tr("kiedy uruchamiać (notatka dla Ciebie)"),
         oninput: (e) => { current.runNote = e.target.value; app.changed(); },
       }),
-      el("button", { class: "button", title: "Wyślij kod skryptu do innej aplikacji", onclick: () => codePanel.share() }, "Udostępnij"),
-      el("button", { class: "button quiet", title: "Ctrl+Z", onclick: () => travel("undo", "redo") }, "Cofnij"),
-      el("button", { class: "button quiet more", title: "Ctrl+Y", onclick: () => travel("redo", "undo") }, "Ponów"),
+      el("button", { class: "button", title: tr("Wyślij kod skryptu do innej aplikacji"), onclick: () => codePanel.share() }, tr("Udostępnij")),
+      el("button", { class: "button quiet", title: "Ctrl+Z", onclick: () => travel("undo", "redo") }, tr("Cofnij")),
+      el("button", { class: "button quiet more", title: "Ctrl+Y", onclick: () => travel("redo", "undo") }, tr("Ponów")),
       el("button", {
         class: "button quiet more",
-        onclick: () => confirmDialog("Usunąć skrypt?", `„${current.name}” zniknie razem z kafelkami.`, "Usuń skrypt", () => {
+        onclick: () => confirmDialog(tr("Usunąć skrypt?"), tr`„${current.name}” zniknie razem z kafelkami.`, tr("Usuń skrypt"), () => {
           app.home.scripts = app.home.scripts.filter((s) => s !== current);
           histories.delete(current.id);
           scriptId = null;
           app.changed();
           app.render();
         }),
-      }, "Usuń skrypt"),
+      }, tr("Usuń skrypt")),
       el("button", {
-        class: "button quiet phone-only", title: "Więcej", "aria-label": "Więcej",
+        class: "button quiet phone-only", title: tr("Więcej"), "aria-label": tr("Więcej"),
         onclick: () => { barOpen = !barOpen; bar.classList.toggle("open", barOpen); },
       }, "⋯"),
     ] : null);
@@ -739,10 +782,10 @@ export function renderEditor(root, application) {
   if (!script()) {
     codePanel?.clear();
     root.replaceChildren(scriptBar(), el("div", { class: "welcome" },
-      el("h1", {}, "Zacznij od urządzeń, potem złóż skrypt"),
+      el("h1", {}, tr("Zacznij od urządzeń, potem złóż skrypt")),
       el("p", {}, app.home.devices.length
-        ? "Utwórz nowy skrypt albo wybierz gotowy szablon z listy powyżej."
-        : "Najpierw dodaj urządzenia w zakładce Urządzenia, żeby kafelki miały czym sterować.")));
+        ? tr("Utwórz nowy skrypt albo wybierz gotowy szablon z listy powyżej.")
+        : tr("Najpierw dodaj urządzenia w zakładce Urządzenia, żeby kafelki miały czym sterować."))));
     return;
   }
 
@@ -754,18 +797,18 @@ export function renderEditor(root, application) {
   codePanel.clear();
   const palette = el("aside", { class: "palette" },
     el("input", {
-      type: "search", placeholder: "Szukaj kafelka", value: filter,
+      type: "search", placeholder: tr("Szukaj kafelka"), value: filter,
       oninput: (e) => { filter = e.target.value; renderPalette(); },
     }),
     nodes.groups, nodes.tiles);
   nodes.workbench = el("div", { class: "workbench" });
   const paletteBar = resizer({ target: nodes.workbench, name: "palette", axis: "x", direction: 1, min: 160,
-    max: () => window.innerWidth * 0.4, title: "Szerokość listy kafelków" });
+    max: () => window.innerWidth * 0.4, title: tr("Szerokość listy kafelków") });
   nodes.codeBar = resizer({ target: nodes.workbench, name: "code", axis: "x", direction: -1, min: 260,
-    max: () => window.innerWidth * 0.6, title: "Szerokość podglądu kodu" });
+    max: () => window.innerWidth * 0.6, title: tr("Szerokość podglądu kodu") });
   nodes.codeTab = el("div", { class: "side-tab" }, codePanel.strip,
-    el("button", { class: "side-open", title: "Pokaż podgląd JavaScript", onclick: () => togglePanel("codeHidden") },
-      "◂ Pokaż JavaScript"));
+    el("button", { class: "side-open", title: tr("Pokaż podgląd JavaScript"), onclick: () => togglePanel("codeHidden") },
+      tr("◂ Pokaż JavaScript")));
   nodes.workbench.append(palette, paletteBar, nodes.rail, nodes.codeBar, nodes.code, nodes.codeTab);
   nodes.panels = el("nav", { class: "panel-tabs phone-only" }, PANELS.map(([name, label]) => el("button", {
     "data-panel": name, onclick: () => { aim = null; showPanel(name); },

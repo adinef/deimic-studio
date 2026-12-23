@@ -1,6 +1,7 @@
 // Addresses are relative, so the studio also works under a path such as /deimic/.
 // In the hosted version the data lives in this browser; see browser-store.js.
 import * as browserStore from "./browser-store.js";
+import { language } from "./i18n.js";
 import { download } from "./ui.js";
 
 let hosted = false;
@@ -9,7 +10,7 @@ let emptyHome = null;
 async function call(method, url, body) {
   const response = await fetch(url, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : {},
+    headers: { "X-Language": language, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json();

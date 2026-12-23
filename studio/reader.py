@@ -8,6 +8,7 @@ import re
 import secrets
 import textwrap
 
+from studio.i18n import tr
 from studio import catalog
 from studio.generator import (_FRACTIONS, _MONTH_STARTS, _WEATHER_CALLS, _rgb_levels, _Script, js_number)
 from studio.jsparser import Parser
@@ -136,7 +137,7 @@ class Reader:
                        and all(d.get(key) == value for key, value in extra.items())]
             if fitting:
                 return next((d for d in fitting if d["id"] in self.used), fitting[0])["id"]
-        label = catalog.DEVICE_TYPES[kinds[0]]["label"]
+        label = tr(catalog.DEVICE_TYPES[kinds[0]]["label"])
         where = extra.get("zone") or ", ".join(str(part) for part in (address, number) if part is not None)
         if kinds[0] == "notification":
             where = str(number)
@@ -153,14 +154,14 @@ class Reader:
             if bool(found["persistent"]) == persistent:
                 return found["id"]
         need(not same)
-        return self.add("variables", "v", label=f"Zmienna {slot}", slot=slot, persistent=persistent)["id"]
+        return self.add("variables", "v", label=tr("Zmienna {0}", slot), slot=slot, persistent=persistent)["id"]
 
     def place(self, level, room):
         for found in self.home["places"]:
             if found["levelId"] == level and found["roomId"] == room:
                 return found["id"]
         need(level <= 31 and room <= 31)
-        return self.add("places", "p", label=f"Pokój {level}/{room}", levelId=level, roomId=room)["id"]
+        return self.add("places", "p", label=tr("Pokój {0}/{1}", level, room), levelId=level, roomId=room)["id"]
 
     def make(self, tile_kind, containers=None, **params):
         """A tile, unless a field would not take the value."""
@@ -963,18 +964,18 @@ def read_script(code, home, used=()):
     Raises CodeError (a ValueError) when the code is not correct.
     """
     if len(code) > _LONGEST:
-        raise ValueError(f"Kod ma {len(code)} znaków, a skrypt dla modułu najwyżej {catalog.SCRIPT_LIMIT}")
+        raise ValueError(tr("Kod ma {0} znaków, a skrypt dla modułu najwyżej {1}", len(code), catalog.SCRIPT_LIMIT))
     try:
         return _read(code, home, used)
     except RecursionError:
-        raise ValueError("Kod jest zbyt złożony, podziel go na mniejsze części") from None
+        raise ValueError(tr("Kod jest zbyt złożony, podziel go na mniejsze części")) from None
 
 
 def _read(code, home, used):
     code = code.replace("\r\n", "\n").replace("\r", "\n").replace("\ufeff", "")
     reader = Reader(code, home, used)
     if not reader.program:
-        raise ValueError("Wklej kod skryptu, tu nie ma żadnych poleceń")
+        raise ValueError(tr("Wklej kod skryptu, tu nie ma żadnych poleceń"))
     tiles = reader.block(reader.program)
     builder = _Script(reader.home, None)
     broken = {p["tileId"] for p in validate_script({"tiles": tiles}, {**reader.home, "scripts": []})

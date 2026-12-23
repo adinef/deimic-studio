@@ -1,11 +1,12 @@
 // The code side of the editor: three variants, their lengths, copying and saving to files.
+import { tr } from "./i18n.js";
 import * as api from "./api.js";
 import { shareScript } from "./share.js";
 import { copyText, dialog, el, selectBox } from "./ui.js";
 
-const VARIANTS = [["full", "z etykietami"], ["plain", "bez etykiet"], ["min", "zminifikowany"]];
+const VARIANTS = [["full", tr("z etykietami")], ["plain", tr("bez etykiet")], ["min", tr("zminifikowany")]];
 const SHORT = { full: "opis", plain: "bez", min: "min" }; // captions under the icons of the narrow strip
-const COMMENT_MODES = [["full", "pełne opisy nad poleceniami"], ["names", "tylko nazwy urządzeń"]];
+const COMMENT_MODES = [["full", tr("pełne opisy nad poleceniami")], ["names", tr("tylko nazwy urządzeń")]];
 const TOAST_DELAY = 800;
 
 // read: turns typed code into tiles, throws when the code is wrong.
@@ -26,14 +27,14 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
   function limitMessage() {
     const { variants, limit } = result;
     if (variants.full.length <= limit) return "";
-    const over = `Skrypt ma ${variants.full.length} znaków, limit to ${limit}.`;
+    const over = tr`Skrypt ma ${variants.full.length} znaków, limit to ${limit}.`;
     if (variants.plain.length <= limit) {
-      return `${over} Bez etykiet (${variants.plain.length}) i zminifikowany (${variants.min.length}) się zmieszczą.`;
+      return tr`${over} Bez etykiet (${variants.plain.length}) i zminifikowany (${variants.min.length}) się zmieszczą.`;
     }
     if (variants.min.length <= limit) {
-      return `${over} Zadziała tylko w wersji zminifikowanej: ${variants.min.length} znaków.`;
+      return tr`${over} Zadziała tylko w wersji zminifikowanej: ${variants.min.length} znaków.`;
     }
-    return `${over} Nie zadziała nawet zminifikowany (${variants.min.length} znaków). Podziel go na dwa.`;
+    return tr`${over} Nie zadziała nawet zminifikowany (${variants.min.length} znaków). Podziel go na dwa.`;
   }
 
   // Shown only after the typing stops, so the number does not flicker.
@@ -47,7 +48,7 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
         toast.replaceChildren(el("p", {}, message), el("button", {
           class: "button",
           onclick: () => { dismissed = message; toast.hidden = true; },
-        }, "Zamknij"));
+        }, tr("Zamknij")));
       }
     }, TOAST_DELAY);
   }
@@ -59,10 +60,10 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
       const saved = await api.saveScript(script, app.home);
       const tooLong = saved.files.filter((f) => !f.fits).map((f) => f.name);
       savedNote = el("p", { class: "saved" },
-        `${saved.folder ? `Zapisano w ${saved.folder}` : "Pobrano"}: ${saved.files.map((f) => f.name).join(", ")}.`,
-        tooLong.length ? ` Za długie dla Deimica: ${tooLong.join(", ")}.` : "");
+        `${saved.folder ? tr`Zapisano w ${saved.folder}` : tr("Pobrano")}: ${saved.files.map((f) => f.name).join(", ")}.`,
+        tooLong.length ? tr` Za długie dla Deimica: ${tooLong.join(", ")}.` : "");
     } catch (error) {
-      savedNote = el("p", { class: "problem" }, `Nie zapisano: ${error.message}`);
+      savedNote = el("p", { class: "problem" }, tr`Nie zapisano: ${error.message}`);
     }
     draw();
   }
@@ -72,7 +73,7 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
     const settings = app.home.settings;
     const input = el("input", {
       type: "text", value: settings.scriptsDir || "", placeholder: app.catalog.defaultScriptsDir,
-      title: "Puste pole: katalog scripts obok aplikacji",
+      title: tr("Puste pole: katalog scripts obok aplikacji"),
       oninput: (e) => { settings.scriptsDir = e.target.value; app.changed(); },
     });
     return el("div", { class: "folder" }, input, el("button", {
@@ -90,13 +91,13 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
           draw();
         }
       },
-    }, "Wybierz…"));
+    }, tr("Wybierz…")));
   }
 
   function commentRow() {
     const app = getApp();
     const mode = app.home.settings.commentMode === "names" ? "names" : "full";
-    return el("label", { class: "comment-mode", title: "Dotyczy wariantu „z etykietami”" }, "Komentarze:",
+    return el("label", { class: "comment-mode", title: tr("Dotyczy wariantu „z etykietami”") }, tr("Komentarze:"),
       selectBox(COMMENT_MODES, mode, (picked) => {
         app.home.settings.commentMode = picked;
         view = "full";
@@ -107,9 +108,9 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
 
   // Why a variant cannot be copied, or "" when it can.
   function obstacle(key) {
-    if (!script.tiles.length) return "Skrypt jest pusty";
-    if (result.problems.some((p) => p.level === "error")) return "Najpierw popraw błędy w kafelkach";
-    if (result.variants[key].length > result.limit) return `Za długi dla Deimica: ${result.variants[key].length} / ${result.limit}`;
+    if (!script.tiles.length) return tr("Skrypt jest pusty");
+    if (result.problems.some((p) => p.level === "error")) return tr("Najpierw popraw błędy w kafelkach");
+    if (result.variants[key].length > result.limit) return tr`Za długi dla Deimica: ${result.variants[key].length} / ${result.limit}`;
     return "";
   }
 
@@ -121,20 +122,20 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
   function share() {
     if (!result) return;
     const key = [view, ...VARIANTS.map(([name]) => name)].find((name) => !obstacle(name));
-    if (key) shareScript(script.name || "Skrypt", result.variants[key].code);
-    else dialog("Nie można udostępnić", el("p", {}, `${obstacle("min")}.`), [{ label: "Zamknij", run: () => true }]);
+    if (key) shareScript(script.name || tr("Skrypt"), result.variants[key].code);
+    else dialog(tr("Nie można udostępnić"), el("p", {}, `${obstacle("min")}.`), [{ label: tr("Zamknij"), run: () => true }]);
   }
 
   function drawStrip() {
     strip.replaceChildren(...VARIANTS.map(([key, name]) => {
       const why = obstacle(key);
-      const title = `Kopiuj ${name} (${result.variants[key].length} znaków)`;
+      const title = tr`Kopiuj ${name} (${result.variants[key].length} znaków)`;
       const icon = el("span", { class: "icon" }, "⧉");
       const button = el("button", {
         class: "copy-icon", disabled: Boolean(why), title: why ? `${title}. ${why}.` : title, "aria-label": title,
         onclick: () => copyTo(key, (done) => {
           icon.textContent = done ? "✓" : "✕";
-          button.title = done ? "Skopiowano" : "Przeglądarka nie pozwoliła skopiować";
+          button.title = done ? tr("Skopiowano") : tr("Przeglądarka nie pozwoliła skopiować");
           setTimeout(() => { icon.textContent = "⧉"; button.title = title; }, 2000);
         }),
       }, icon, el("small", {}, SHORT[key]));
@@ -145,7 +146,7 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
   function startEditing() {
     const problem = el("p", { class: "problem", hidden: true });
     const area = el("textarea", { class: "code-input code-editor", spellcheck: "false", autocapitalize: "off",
-      "aria-label": "Kod skryptu", placeholder: "Wklej tu skrypt, np.\nif (get_weather_temp() > 25) {\n  set_roller_down(11, 1);\n}" });
+      "aria-label": tr("Kod skryptu"), placeholder: tr("Wklej tu skrypt, np.\nif (get_weather_temp() > 25) {\n  set_roller_down(11, 1);\n}") });
     area.value = script.tiles.length ? result.variants[view].code : "";
     const go = el("button", { class: "button primary", onclick: async () => {
       go.disabled = true;
@@ -165,12 +166,12 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
       } finally {
         go.disabled = false;
       }
-    } }, "Odtwórz kafelki");
+    } }, tr("Odtwórz kafelki"));
     editor = [
-      el("div", { class: "code-head" }, el("h3", {}, "Wklej lub zmień kod")),
-      el("p", { class: "hint" }, "Kafelki tego skryptu zostaną zastąpione. „Cofnij” przywróci poprzednie."),
+      el("div", { class: "code-head" }, el("h3", {}, tr("Wklej lub zmień kod"))),
+      el("p", { class: "hint" }, tr("Kafelki tego skryptu zostaną zastąpione. „Cofnij” przywróci poprzednie.")),
       area, problem,
-      el("div", { class: "code-actions" }, el("button", { class: "button", onclick: () => { editor = null; draw(); } }, "Anuluj"), go),
+      el("div", { class: "code-actions" }, el("button", { class: "button", onclick: () => { editor = null; draw(); } }, tr("Anuluj")), go),
     ];
     draw();
     area.focus();
@@ -201,8 +202,8 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
         class: "button",
         disabled: Boolean(obstacle(key)),
         title: obstacle(key) || null,
-        onclick: () => copyTo(key, (done) => { copy.textContent = done ? "Skopiowano" : "Nie udało się"; }),
-      }, "Kopiuj");
+        onclick: () => copyTo(key, (done) => { copy.textContent = done ? tr("Skopiowano") : tr("Nie udało się"); }),
+      }, tr("Kopiuj"));
       return [
         el("button", { class: key === view ? "pick on" : "pick", onclick: () => { view = key; draw(); } }, name),
         el("span", { class: length > limit ? "size over" : "size" }, String(length)),
@@ -214,9 +215,9 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
       el("div", { class: "code-head" },
         el("h3", {}, "JavaScript"),
         el("span", { class: left < 0 ? "meter over" : "meter" },
-          left < 0 ? `${current.length} / ${limit}, o ${-left} za dużo` : `${current.length} / ${limit}, zostało ${left}`),
-        el("button", { class: "button", title: "Wklej skrypt i zamień go na kafelki", onclick: startEditing }, "Wklej kod"),
-        el("button", { class: "button hide-code", title: "Schowaj podgląd JavaScript", onclick: hide }, "Ukryj ▸")),
+          left < 0 ? tr`${current.length} / ${limit}, o ${-left} za dużo` : tr`${current.length} / ${limit}, zostało ${left}`),
+        el("button", { class: "button", title: tr("Wklej skrypt i zamień go na kafelki"), onclick: startEditing }, tr("Wklej kod")),
+        el("button", { class: "button hide-code", title: tr("Schowaj podgląd JavaScript"), onclick: hide }, tr("Ukryj ▸"))),
       el("div", { class: left < 0 ? "bar over" : "bar" },
         el("i", { style: `width:${Math.min(100, (current.length / limit) * 100)}%` })),
       el("pre", { class: view === "min" ? "wrap" : "" }, lines.map((text, index) => el("div", {
@@ -227,13 +228,13 @@ export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
       }, text || " "))),
       general.map((p) => el("p", { class: "problem" }, p.message)),
       errors.length
-        ? el("p", { class: "problem" }, `Do poprawienia: ${errors.length}. Kopiowanie i zapis są zablokowane.`)
+        ? el("p", { class: "problem" }, tr`Do poprawienia: ${errors.length}. Kopiowanie i zapis są zablokowane.`)
         : null,
       commentRow(),
       el("div", { class: "variants" }, table),
       getApp().catalog.hosted ? null : folderRow(),
       el("button", { class: "button primary", disabled: blocked, onclick: (e) => saveFiles(e.target) },
-        getApp().catalog.hosted ? "Pobierz pliki" : "Zapisz do plików"),
+        getApp().catalog.hosted ? tr("Pobierz pliki") : tr("Zapisz do plików")),
       savedNote,
     ];
     node.replaceChildren(...parts.flat().filter(Boolean));

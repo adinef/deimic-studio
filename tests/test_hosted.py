@@ -181,7 +181,7 @@ try {
       then: [{ id: "o", kind: "output_on", params: { device: "d0" } }], else: [] }] }];
     localStorage.setItem("deimic-studio", JSON.stringify(next));
     frame.src = `app-under-test?${count}${match}`;
-    await until(() => one(".pill.on", "Warunki") && one(".code .line", "set_output_on") && frame.contentWindow.location.search === `?${count}${match}`);
+    await until(() => one(".script-bar .name")?.value === "Warunki" && one(".code .line", "set_output_on") && frame.contentWindow.location.search === `?${count}${match}`);
   };
   await joined(1, "all");
   out.single = one(".module.logic select").disabled;
@@ -350,7 +350,8 @@ CODE_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
   out.simulated = Boolean(await until(() => all(".sim-script").length === 2 && one(".sim-log li")));
   out.ticked = all(".sim-script .check input").map((n) => n.checked);
   one(".tab", "Skrypty").click();
-  one(".pill").click();
+  one(".script-open").click();
+  one(".script-row").click();
 
   // code with a mistake, then a good one
   (await until(() => one(".code .line") && one(".code button", "Wklej kod"))).click();
@@ -781,6 +782,89 @@ class HostedTestCase(unittest.TestCase):
         return response.status, response.read()
 
 
+# The studio in English, and choosing among many scripts.
+LANGUAGE_TEST = """
+<!doctype html><meta charset="utf-8"><pre id="out"></pre><script type="module">
+const out = {};
+const home = {
+  version: 1, revision: 1, settings: { slotBase: 900 }, variables: [], customTiles: [],
+  places: [{ id: "p", label: "Hall", levelId: 1, roomId: 1 }],
+  devices: [{ id: "d", label: "Lamp", type: "output", address: 41, number: 0, placeId: "p" },
+    { id: "b", label: "Switch", type: "input", address: 3, number: 1, placeId: "p" }],
+  scripts: Array.from({ length: 30 }, (_, i) => ({ id: `s${i}`, name: `Script ${i}`, runNote: i === 17 ? "Timer every 5 minutes" : "",
+    tiles: [{ id: "t", kind: "output_on", params: { device: "d" } }] })),
+};
+try {
+  localStorage.clear();
+  localStorage.setItem("deimic-studio", JSON.stringify(home));
+  const frame = document.createElement("iframe");
+  frame.style = "width:1400px;height:900px";
+  frame.src = "app-under-test";
+  document.body.append(frame);
+  const all = (s) => [...frame.contentDocument.querySelectorAll(s)];
+  const one = (s, text) => all(s).find((n) => !text || n.textContent.includes(text));
+  const until = async (test) => {
+    for (let i = 0; i < 100; i++) {
+      const found = test();
+      if (found) return found;
+      await fetch("api/catalog"); // the virtual clock waits for it, which gives workers real time
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`timeout: ${test}`);
+  };
+
+  const POLISH = /[ąćęłńóśźż]/i;
+  const polish = () => {
+    const texts = all("body *").flatMap((n) => [...[...n.childNodes].filter((c) => c.nodeType === 3).map((c) => c.data),
+      n.title, n.placeholder, n.getAttribute("aria-label")]);
+    return texts.filter((text) => text && POLISH.test(text));
+  };
+  await until(() => one(".script-open") && one(".code .line", "set_output_on"));
+  out.start = [frame.contentDocument.documentElement.lang, one(".tab").textContent];
+  one("#options").click();
+  one("[data-language=en]").click();
+  await until(() => one(".tab")?.textContent === "Scripts" && one(".code .line", "// Turn on Lamp"));
+  out.english = [frame.contentDocument.documentElement.lang, one("#options").textContent, JSON.parse(localStorage.getItem("deimic-studio-ui")).language];
+  out.left = polish();
+
+  // the list of scripts
+  const height = one(".script-bar").getBoundingClientRect().height;
+  one(".script-open").click();
+  out.rows = [one(".script-open").textContent, all(".script-row").length, height < 60];
+  const search = one(".script-menu input");
+  search.value = "TIMER 5";
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  out.found = all(".script-row").map((n) => n.firstChild.data);
+  search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await until(() => one(".script-bar .name").value === "Script 17");
+  out.closed = one(".script-menu").hidden;
+  one(".script-open").click();
+  one("main").click();
+  out.outside = one(".script-menu").hidden;
+
+  one(".tab", "Devices").click();
+  out.types = all("td").map((n) => n.textContent).filter((text) => text.includes("("));
+  out.left.push(...polish());
+  one("button", "Edit").click();
+  out.left.push(...polish());
+  one("#privacy").click();
+  out.left.push(...polish());
+  one(".dialog button.primary").click();
+  one(".tab", "Simulation").click();
+  await until(() => one(".sim-log li", "Lamp"));
+  out.log = one(".sim-log li", "Lamp").textContent;
+  out.left.push(...polish());
+  out.minutes = [...one(".sim-settings").querySelectorAll(".sim-script")][17].querySelector("select").selectedOptions[0].textContent;
+  one("[data-language=pl]").click();
+  await until(() => one(".tab")?.textContent === "Skrypty");
+  out.back = frame.contentDocument.documentElement.lang;
+  out.banner = one("#banner").textContent;
+} catch (e) { out.crash = String(e.stack); }
+document.getElementById("out").textContent = JSON.stringify(out);
+</script>
+"""
+
+
 class HostedServerTests(HostedTestCase):
     def test_answers_on_both_ip_versions_under_any_domain(self):
         for host in ("127.0.0.1", "::1"):
@@ -938,6 +1022,16 @@ class BrowserStoreTests(HostedTestCase):
         self.assertEqual(out["stages"], [["", "0%", True], ["rgb(127, 0, 0)", "50%", True], ["rgb(255, 0, 0)", "100%", True]])
         self.assertEqual((out["clock"], out["touched"], out["playing"]), ("20:01:00", True, True))
         self.assertEqual((out["reset"], out["pace"]), (["06:00", True], [True] * 3), out["moves"])
+
+    def test_english_and_the_list_of_scripts(self):
+        out = self.run_page(LANGUAGE_TEST)
+        self.assertEqual((out["start"], out["english"], out["back"]), (["pl", "Skrypty"], ["en", "Options ▾", "en"], "pl"))
+        self.assertEqual((out["left"], out["banner"]), ([], ""))
+        self.assertEqual(out["rows"], ["Scripts (30) ▾", 30, True])
+        self.assertEqual((out["found"], out["closed"], out["outside"]), (["Script 17"], True, True))
+        self.assertEqual(out["types"], ["Output (light, socket)", "Input (button, sensor)"])
+        self.assertIn("on", out["log"])
+        self.assertEqual(out["minutes"], "every … minutes")
 
     def test_browser_keeps_the_data(self):
         out = self.run_page(BROWSER_TEST.replace("HOME;", json.dumps(sample_home()) + ";", 1))
