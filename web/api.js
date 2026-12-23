@@ -51,6 +51,8 @@ export async function exportHome() {
   return download("deimic-studio.json", JSON.stringify(browserStore.load(emptyHome), null, 2), "application/json");
 }
 
+export const eraseAll = () => browserStore.erase();
+
 export const generate = (script, home) => call("POST", "api/generate", { script, home });
 export const importDevices = (code, known) => call("POST", "api/import", { code, known });
 export const readScript = (code, home, used) => call("POST", "api/read-script", { code, home, used });

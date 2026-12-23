@@ -46,3 +46,8 @@ export function replace(home) {
   }
   return write({ ...home, revision: current + 1 });
 }
+
+// Everything the studio has ever put in this browser.
+export function erase() {
+  for (const key of [KEY, `${KEY}-ui`]) localStorage.removeItem(key);
+}

@@ -1,9 +1,11 @@
 // Application state, saving and switching between the two views.
 import * as api from "./api.js";
 import { renderDevices } from "./devices.js";
+import { DEVICES_ONLY, devicesOf, scriptsLosing, withDevices } from "./devices-file.js";
 import { renderEditor } from "./editor.js";
 import { renderSimulation } from "./simulation.js";
-import { confirmDialog, dialog, el } from "./ui.js";
+import { prefs, savePrefs } from "./prefs.js";
+import { confirmDialog, dialog, download, el } from "./ui.js";
 
 const VIEWS = { scripts: renderEditor, devices: renderDevices, simulation: renderSimulation };
 const viewInAddress = location.hash.slice(1);
@@ -80,8 +82,21 @@ async function flush() {
   return !stuck;
 }
 
-const importFile = document.getElementById("import-file");
 const tell = (title, message) => dialog(title, el("p", {}, message), [{ label: "Rozumiem", primary: true, run: () => true }]);
+
+const options = document.getElementById("options");
+const optionsMenu = document.getElementById("options-menu");
+function openOptions(open) {
+  optionsMenu.hidden = !open;
+  options.setAttribute("aria-expanded", String(open));
+}
+options.addEventListener("click", () => openOptions(optionsMenu.hidden));
+document.addEventListener("click", (event) => { if (!event.target.closest(".options") || event.target.closest(".options-menu")) openOptions(false); });
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || optionsMenu.hidden) return;
+  openOptions(false);
+  options.focus();
+});
 
 document.getElementById("export").addEventListener("click", async () => {
   if (!await flush()) return;
@@ -91,34 +106,98 @@ document.getElementById("export").addEventListener("click", async () => {
     tell("Nie wyeksportowano", error.message);
   }
 });
+document.getElementById("export-devices").addEventListener("click", () => {
+  if (app.home) download("deimic-urzadzenia.json", JSON.stringify(devicesOf(app.home), null, 2), "application/json");
+});
+
+const importFile = document.getElementById("import-file");
 document.getElementById("import").addEventListener("click", () => importFile.click());
 importFile.addEventListener("change", async () => {
   const [file] = importFile.files;
   importFile.value = "";
   if (!file) return;
-  let home;
+  let data;
   try {
-    home = JSON.parse(await file.text());
+    data = JSON.parse(await file.text());
   } catch {
     tell("Nie zaimportowano", "To nie jest plik JSON z eksportu.");
     return;
   }
-  confirmDialog("Zastąpić wszystko?",
-    `Urządzenia, skrypty, bloki i ustawienia zostaną zastąpione zawartością „${file.name}”. ${app.catalog?.hosted
-      ? "Obecne dane przepadną, więc jeśli są potrzebne, najpierw je wyeksportuj."
-      : "Obecna baza trafi do kopii dom.db.bak."}`,
-    "Importuj", async () => {
-      if (!await flush()) return true;
-      try {
-        await api.importHome(home);
-        location.reload();
-      } catch (error) {
-        tell("Nie zaimportowano", error.message);
-        return false;
-      }
-      return true;
-    });
+  const replaceWith = async (home) => {
+    if (!await flush()) return true;
+    try {
+      await api.importHome(home());
+      location.reload();
+    } catch (error) {
+      tell("Nie zaimportowano", error.message);
+      return false;
+    }
+    return true;
+  };
+  const before = app.catalog?.hosted ? "Obecne przepadną, więc jeśli są potrzebne, najpierw je wyeksportuj."
+    : "Obecna baza trafi do kopii dom.db.bak.";
+  if (data?.kind !== DEVICES_ONLY) {
+    confirmDialog("Zastąpić wszystko?", `Urządzenia, skrypty, bloki i ustawienia zostaną zastąpione zawartością „${file.name}”. ${before}`,
+      "Importuj", () => replaceWith(() => data));
+    return;
+  }
+  if (!app.home || !Array.isArray(data.devices) || !Array.isArray(data.places)) {
+    tell("Nie zaimportowano", app.home ? "Plik z urządzeniami jest niepełny." : "Najpierw zaimportuj pełny eksport, bo obecnych danych nie da się odczytać.");
+    return;
+  }
+  const lost = scriptsLosing(app, data);
+  confirmDialog("Zastąpić urządzenia?", `Urządzenia (${data.devices.length}), pomieszczenia (${data.places.length}) i układ domu zostaną wzięte z „${file.name}”. `
+    + `Skrypty zostają. ${before}${lost.length ? ` Uwaga: skrypty ${lost.join(", ")} używają urządzeń lub pomieszczeń, których nie ma w pliku. Trzeba je będzie wskazać na nowo.` : ""}`,
+  "Importuj", () => replaceWith(() => withDevices(app.home, data)));
 });
+
+// ---- what is stored and where
+
+function showPrivacy() {
+  const { hosted } = app.catalog || {};
+  const list = (items) => el("ul", {}, items.map((item) => el("li", {}, item)));
+  dialog("Dane i prywatność", el("div", { class: "privacy" },
+    el("p", {}, "Deimic Studio nie używa plików cookie, statystyk, reklam ani śledzenia i nie wymaga konta."),
+    el("h3", {}, "Co jest zapisywane"),
+    list(hosted ? ["Urządzenia, pomieszczenia, skrypty, bloki i ustawienia: w pamięci tej przeglądarki (localStorage, wpis „deimic-studio”).",
+      "Układ okien, wybory w symulacji i to, że znasz tę informację: tamże, wpis „deimic-studio-ui”."]
+      : ["Urządzenia, pomieszczenia, skrypty, bloki i ustawienia: w pliku data/dom.db na tym komputerze.",
+        "Układ okien i wybory w symulacji: w pamięci tej przeglądarki (localStorage, wpis „deimic-studio-ui”)."]),
+    el("p", {}, "Te zapisy są niezbędne do działania aplikacji, dlatego nie wymagają zgody. Zostają do czasu, aż je usuniesz."),
+    hosted ? el("h3", {}, "Co trafia na serwer") : null,
+    hosted ? el("p", {}, "Skrypty i lista urządzeń są wysyłane, żeby serwer sprawdził dane i ułożył kod JavaScript. "
+      + "Aplikacja odsyła wynik i niczego z tego nie zapisuje. Jak przy każdej stronie, serwer widzi adres IP połączenia; aplikacja go nie zapisuje.") : null,
+    hosted ? el("h3", {}, "Twoja kontrola") : null,
+    hosted ? el("p", {}, "Swoje dane pobierzesz przez „Opcje”, „Eksportuj wszystko”, a usuniesz przyciskiem poniżej.") : null), [
+    ...(hosted ? [{ label: "Usuń moje dane", run: () => { confirmErase(); return false; } }] : []),
+    { label: "Zamknij", primary: true, run: () => true },
+  ]);
+}
+
+function confirmErase() {
+  confirmDialog("Usunąć wszystkie dane?", "Urządzenia, skrypty i ustawienia znikną z tej przeglądarki i nie da się ich odzyskać bez pliku z eksportu.",
+    "Usuń moje dane", () => {
+      stuck = true; // nothing may be saved again before the page is gone
+      clearTimeout(timer);
+      api.eraseAll();
+      location.reload();
+    });
+}
+
+function showNotice() {
+  const notice = document.getElementById("notice");
+  if (!app.catalog.hosted || prefs.privacySeen) return;
+  notice.replaceChildren(el("p", {}, "Nie używamy plików cookie ani śledzenia. Twoje urządzenia, skrypty i ustawienia zapisujemy w pamięci tej przeglądarki (localStorage), "
+    + "bo bez tego aplikacja nie działa."),
+  el("button", { class: "head-button", onclick: showPrivacy }, "Szczegóły"),
+  el("button", { class: "head-button", onclick: () => {
+    prefs.privacySeen = true;
+    savePrefs();
+    notice.hidden = true;
+  } }, "Rozumiem"));
+  notice.hidden = false;
+}
+document.getElementById("privacy").addEventListener("click", showPrivacy);
 
 function render() {
   for (const tab of document.querySelectorAll(".tab")) {
@@ -145,6 +224,7 @@ window.addEventListener("beforeunload", (event) => {
 async function start() {
   try {
     app.catalog = await api.loadCatalog();
+    showNotice();
     app.home = await api.loadHome();
     // Page files are read from disk on every request, the server code only when it starts.
     if (!Array.isArray(app.home.customTiles)) {

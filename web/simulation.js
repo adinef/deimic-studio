@@ -7,7 +7,7 @@ import { FLOORS, LIMITS, WALLS } from "./house-plan.js";
 import { prefs, savePrefs } from "./prefs.js";
 import { dialog, el, newId, selectBox } from "./ui.js";
 
-const WEATHER = [["temp", "temp. °C", 25], ["raining", "deszcz 0/1", 0], ["wind", "wiatr m/s", 2],
+const WEATHER = [["temp", "na dworze °C", 25], ["raining", "deszcz 0/1", 0], ["wind", "wiatr m/s", 2],
   ["cloud", "chmury %", 30], ["humidity", "wilgotność %", 50], ["temp_min", "min °C", 15],
   ["temp_max", "maks °C", 27], ["wind_dir", "kierunek °", 180], ["pressure", "ciśnienie", 1013]];
 
@@ -34,6 +34,7 @@ const settings = {
   rooms: {}, readings: {}, speed: 10, skip: true, onlyUsed: false,
 };
 let app = null;
+let readings = []; // what is shown above the house: { label, target, key, start }, target[key] = [from, to, changes]
 let touches = []; // changes made by hand: { at, device, value }
 let result = null;
 let position = 0;
@@ -232,6 +233,8 @@ function drawFloors(levels) {
     }, label)));
 }
 
+const warmth = (device) => (device.type === "heating" ? `, ${readingAt(settings.readings[device.id] || [21, 21], position)} °C` : "");
+
 function drawHouse() {
   const devices = usedDevices(chosen());
   const everything = wholeHouse(devices);
@@ -246,7 +249,7 @@ function drawHouse() {
       const picture = PICTURES[device.type]();
       const text = el("small", {});
       const describe = () => picture.paint(look(device, position), device);
-      tiles.push({ device, describe, paint: () => { text.textContent = describe(); } });
+      tiles.push({ device, describe, paint: () => { text.textContent = describe() + warmth(device); } });
       const can = TOUCHABLE.includes(device.type);
       return el("button", {
         class: "thing", disabled: !can, "data-device": device.id,
@@ -555,8 +558,7 @@ const MONTH = 29.530588 * 86400000;
 const moonPhase = (time) => Math.round(((((time - NEW_MOON) / MONTH) % 1 + 1) % 1) * 60) / 60;
 
 function weatherNow(key) {
-  const [from, to] = settings.weather[key].map((value) => Number(value) || 0);
-  return from + (to - from) * Math.min(1, position / Math.max(1, span()));
+  return readingAt(settings.weather[key], position) || 0;
 }
 
 const span = () => utc(settings.to) - utc(settings.from);
@@ -568,6 +570,7 @@ const clock = (at) => {
 function paint() {
   if (!Number.isFinite(span())) return; // a date that is being typed
   nodes.clock.textContent = clock(position);
+  paintGauges();
   nodes.slider.value = String(position);
   const hour = Number(new Date(utc(settings.from) + position).toISOString().slice(11, 13))
     + new Date(utc(settings.from) + position).getUTCMinutes() / 60;
@@ -575,7 +578,7 @@ function paint() {
   const phase = moonPhase(utc(settings.from) + position);
   if (house) {
     house.show({
-      devices: new Map(tiles.map(({ device, describe }) => [device.id, { ...look(device, position), text: describe() }])),
+      devices: new Map(tiles.map(({ device, describe }) => [device.id, { ...look(device, position), text: describe(), more: warmth(device) }])),
       // things are arranged by daylight, whatever the hour
       sky: arranging ? { day: 0.4, night: null, phase, at: position, clouds: 20, rain: false }
         : { ...sky, phase, at: position, clouds: weatherNow("cloud"), rain: weatherNow("raining") >= 0.5 },
@@ -735,7 +738,16 @@ function drawTouches() {
       class: "chip", title: "Usuń tę zmianę",
       onclick: () => { touches = touches.filter((t) => t !== entry); simulate(); },
     }, `${clock(entry.at)} ${device ? deviceName(device) : "?"} → ${entry.value} ✕`);
-  }));
+  }), ...readings.flatMap(({ label, target, key }) => (target[key][2] || []).map((change) => el("button", {
+    class: "chip", title: "Usuń tę zmianę",
+    onclick: () => {
+      const [from, to, changes] = target[key];
+      target[key] = [from, to, changes.filter((c) => c !== change)];
+      latest = {};
+      paint();
+      simulate();
+    },
+  }, `${clock(change.at)} ${label} → ${change.value} ✕`))));
 }
 
 // ---- settings on the left
@@ -767,17 +779,11 @@ function scriptRow(script) {
   return row;
 }
 
-// From and to, only for what the scripts read. The value changes evenly over the period.
-function drawConditions(scripts) {
-  if (nodes.conditions.contains(document.activeElement)) return;
+// What can be read in the house: the temperature outside, what the scripts read, and the heating of a small house.
+function listReadings(scripts) {
   const code = scripts.map((script) => script.code).join("\n");
-  const range = (label, target, key, start) => {
-    target[key] ??= [start, start];
-    const end = (index) => input("number", target[key][index], (v) => { target[key][index] = v === "" ? "" : Number(v); }, { step: "any" });
-    return labelled(label, end(0), "→", end(1));
-  };
-  const rows = WEATHER.filter(([key]) => code.includes(weatherCall(key)))
-    .map(([key, label, start]) => range(label, settings.weather, key, start));
+  const list = WEATHER.filter(([key]) => key === "temp" || code.includes(weatherCall(key)))
+    .map(([key, label, start]) => ({ label, target: settings.weather, key, start }));
   const read = new Set();
   const rooms = new Set();
   for (const script of chosen()) {
@@ -786,14 +792,79 @@ function drawConditions(scripts) {
       if (tile.kind === "room_temperature") rooms.add(tile.params.place);
     });
   }
+  const heating = app.home.devices.filter((d) => d.type === "heating");
+  if (heating.length <= 6) for (const device of heating) read.add(device.id);
   for (const device of app.home.devices.filter((d) => read.has(d.id))) {
-    rows.push(range(device.type === "heating" ? `${deviceName(device)}, °C` : deviceName(device), settings.readings, device.id,
-      device.type === "heating" ? 21 : 0));
+    const warm = device.type === "heating";
+    list.push({ label: warm ? `${deviceName(device)} °C` : deviceName(device), target: settings.readings, key: device.id, start: warm ? 21 : 0 });
   }
   for (const room of app.home.places.filter((p) => rooms.has(p.id))) {
-    rows.push(range(`${room.label}, °C`, settings.rooms, `${room.levelId},${room.roomId}`, 21));
+    list.push({ label: `${room.label} °C`, target: settings.rooms, key: `${room.levelId},${room.roomId}`, start: 21 });
   }
-  nodes.conditions.replaceChildren(...(rows.length ? [el("h3", {}, "Odczyty, od → do"), ...rows] : []));
+  for (const { target, key, start } of list) target[key] ??= [start, start];
+  return list;
+}
+
+// The same as in sim-core.js: evenly from the first value to the second one, until it is changed by hand.
+function readingAt(values, at) {
+  const [from, to, changes = []] = values;
+  const last = changes.findLast((change) => change.at <= at);
+  if (last) return last.value;
+  if (from === "" || to === "") return Number(from === "" ? to : from);
+  return Math.round((Number(from) + (to - from) * Math.min(1, at / Math.max(1, span()))) * 10) / 10;
+}
+
+// From the chosen moment on, like a click on a device. At the very start it is simply the value of the whole period.
+let latest = {};
+function setReading({ target, key }, value) {
+  const [from, to, changes = []] = target[key];
+  const now = performance.now();
+  const at = latest.key === key && now - latest.time < 1500 ? latest.at : Math.round(position); // one change, though time goes on
+  latest = { key, at, time: now };
+  target[key] = at === 0 ? [value, value, changes]
+    : [from, to, [...changes.filter((change) => change.at !== at), { at, value }].sort((a, b) => a.at - b.at)];
+  paint();
+  simulate();
+}
+
+// Above the house: every reading at the shown moment, with buttons to change it.
+function drawGauges() {
+  const ids = JSON.stringify(readings.map(({ label, key }) => [label, key]));
+  if (nodes.gauges.dataset.ids === ids) return; // stays, as the user may be typing in it
+  nodes.gauges.dataset.ids = ids;
+  nodes.gauges.replaceChildren(...readings.map((reading) => {
+    const field = el("input", { type: "number", step: "any", "aria-label": reading.label, onchange: (e) => {
+      if (e.target.value !== "" && Number.isFinite(Number(e.target.value))) setReading(reading, Number(e.target.value));
+      else paintGauges();
+    } });
+    const step = (by, sign, name) => el("button", { class: "button", "aria-label": `${reading.label}: ${name}`,
+      onclick: () => setReading(reading, Math.round((readingAt(reading.target[reading.key], position) + by) * 10) / 10) }, sign);
+    reading.field = field;
+    return el("div", { class: "gauge", "data-reading": reading.key, title: "Zmiana działa od pokazanej chwili" },
+      el("span", {}, reading.label), step(-1, "−", "mniej"), field, step(1, "+", "więcej"));
+  }));
+}
+
+function paintGauges() {
+  for (const node of nodes.gauges.children) {
+    const { target, key } = readings.find((r) => r.key === node.dataset.reading) || {};
+    const field = node.querySelector("input");
+    if (target && field !== document.activeElement) field.value = String(readingAt(target[key], position));
+  }
+}
+
+function drawConditions(scripts) {
+  readings = listReadings(scripts);
+  drawGauges();
+  paintGauges();
+  if (nodes.conditions.contains(document.activeElement)) return;
+  nodes.conditions.replaceChildren(el("h3", {}, "Odczyty, od → do"), ...readings.map(({ label, target, key }) => {
+    const end = (index) => input("number", target[key][index], (v) => {
+      target[key] = target[key].with(index, v === "" ? "" : Number(v));
+      paintGauges();
+    }, { step: "any" });
+    return labelled(label, end(0), "→", end(1));
+  }), el("p", { class: "hint" }, "Wartość w wybranej chwili zmienisz też nad domem."));
 }
 
 export function renderSimulation(root, application) {
@@ -829,7 +900,7 @@ export function renderSimulation(root, application) {
     tools: el("div", { class: "sim-tools", hidden: true }),
     viewNote: el("small", { hidden: true }, "Ta przeglądarka nie pokaże 3D"),
     log: el("ol", { class: "timeline" }), clock: el("output", { class: "sim-clock" }),
-    message: el("p", { class: "problem", hidden: true }), conditions: el("div", {}), touches: el("div", { class: "chips" }),
+    message: el("p", { class: "problem", hidden: true }), conditions: el("div", {}), gauges: el("div", { class: "gauges" }), touches: el("div", { class: "chips" }),
     marks: el("div", { class: "marks" }), count: el("small", {}),
     play: el("button", { class: "button primary", onclick: () => play(!playing) }, "▶ Odtwórz"),
     slider: el("input", { type: "range", min: "0", max: String(Math.max(1, span() || 1)), step: "100", value: "0",
@@ -874,7 +945,7 @@ export function renderSimulation(root, application) {
         selectBox(SPEEDS, settings.speed, (speed) => { settings.speed = speed; }),
         el("label", { class: "check" }, el("input", { type: "checkbox", checked: settings.skip,
           onchange: (e) => { settings.skip = e.target.checked; } }), "przyspieszaj, gdy nic się nie dzieje"), nodes.arrange, nodes.walls, nodes.view, nodes.centre, nodes.viewNote),
-      nodes.message, nodes.touches, nodes.tools, nodes.floors, nodes.model, nodes.house),
+      nodes.message, nodes.gauges, nodes.touches, nodes.tools, nodes.floors, nodes.model, nodes.house),
     el("aside", { class: "sim-log" }, el("div", { class: "sim-log-head" }, el("h3", {}, "Co się dzieje"), nodes.count), nodes.log));
   house = null;
   chooseView();

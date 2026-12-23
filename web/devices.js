@@ -11,7 +11,7 @@ export function walk(tiles, visit) {
 }
 
 // Names of scripts that refer to the given id in any tile field.
-function usedIn(app, id) {
+export function usedIn(app, id) {
   return app.home.scripts.filter((script) => {
     let found = false;
     walk(script.tiles, (tile) => {

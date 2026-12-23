@@ -560,10 +560,13 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     if (!home) return;
     if (sky.show(next.sky)) shadows = true;
     for (const thing of things) {
-      const { text = "" } = next.devices.get(thing.id) ?? {};
-      if (thing.text.textContent === text) continue;
-      thing.text.textContent = text;
-      thing.width = 0;
+      const { text = "", more = "" } = next.devices.get(thing.id) ?? {};
+      if (thing.text.textContent !== text + more) {
+        thing.text.textContent = text + more;
+        thing.width = 0;
+      }
+      if (thing.said === text) continue; // a reading that creeps is not news
+      thing.said = text;
       if (!news) continue;
       if (now > thing.news) thing.pop = now;
       thing.news = now + NEWS;

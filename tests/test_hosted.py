@@ -488,6 +488,98 @@ document.getElementById("out").textContent = JSON.stringify(out);
 """
 
 
+OPTIONS_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
+  await until(() => one(".code .line"));
+  const files = [];
+  const watch = () => {
+    const inner = frame.contentWindow;
+    inner.URL.createObjectURL = (blob) => { files.push(blob); return "blob:x"; };
+    inner.HTMLAnchorElement.prototype.click = function () { files.push(this.download); };
+  };
+  watch();
+  const ui = () => JSON.parse(localStorage.getItem("deimic-studio-ui") || "{}");
+  out.notice = [one("#notice").hidden, one("#notice").textContent.includes("localStorage"), Boolean(ui().privacySeen)];
+  one("#notice button", "Rozumiem").click();
+  out.noticed = [one("#notice").hidden, ui().privacySeen];
+  one("#options").click();
+  out.menu = [one("#options-menu").hidden, one("#options").getAttribute("aria-expanded")];
+  one("#export-devices").click();
+  out.menu.push(one("#options-menu").hidden);
+  const text = await files.find((f) => typeof f !== "string").text();
+  const data = JSON.parse(text);
+  out.file = [files.find((f) => typeof f === "string"), Object.keys(data).join(), data.devices.length, data.places.length, text.includes("rollers_many")];
+
+  // the same file with fewer devices comes back; the script stays and is mentioned, as it has lost its lamp
+  const script = saved();
+  script.revision += 1;
+  script.scripts.push({ id: "z", name: "Lampa", runNote: "", tiles: [{ id: "q", kind: "output_on", params: { device: "d4" } }] });
+  localStorage.setItem("deimic-studio", JSON.stringify(script));
+  frame.src = "app-under-test?options";
+  await until(() => frame.contentWindow.location.search === "?options" && one(".code .line"));
+  out.again = one("#notice").hidden;
+  const bring = async (content) => {
+    const transfer = new frame.contentWindow.DataTransfer();
+    transfer.items.add(new frame.contentWindow.File([JSON.stringify(content)], "dom.json"));
+    one("#import-file").files = transfer.files;
+    one("#import-file").dispatchEvent(new Event("change"));
+    return (await until(() => one(".dialog"))).textContent;
+  };
+  const question = await bring({ ...data, devices: data.devices.slice(0, 3), layout: { rooms: { "p0@1": [3, 0] }, items: {} } });
+  out.question = [question.includes("Zastąpić urządzenia?"), question.includes("„Lampa”"), question.includes("„Test”")];
+  one(".dialog .primary").click();
+  await until(() => saved().devices.length === 3);
+  out.merged = [saved().scripts.length, saved().places.length, saved().settings.slotBase, saved().settings.layout.rooms["p0@1"].join()];
+  await until(() => !one(".dialog") && one("#view.scripts > *"));
+
+  // everything can be removed
+  one("#privacy").click();
+  out.privacy = one(".dialog").textContent.includes("nie używa plików cookie");
+  one(".dialog button", "Usuń moje dane").click();
+  one(".dialog .primary", "Usuń moje dane").click();
+  out.erased = Boolean(await until(() => localStorage.getItem("deimic-studio") === null && one("#notice") && !one("#notice").hidden));
+} catch (e) { out.crash = String(e.stack); }
+document.getElementById("out").textContent = JSON.stringify(out);
+</script>
+"""
+
+TEMPERATURE_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
+  await until(() => one(".code .line"));
+  const day = saved();
+  day.revision += 1;
+  day.devices = day.devices.slice(0, 8);
+  day.scripts = [{ id: "z", name: "Termostat", runNote: "Timer o 20:00", tiles: [{ id: "a", kind: "if", params: { match: "all" },
+    conditions: [{ id: "c", kind: "temperature", params: { device: "d3", op: "<", value: 20 } }],
+    then: [{ id: "b", kind: "output_on", params: { device: "d0" } }], else: [] }] }];
+  localStorage.setItem("deimic-studio", JSON.stringify(day));
+  localStorage.setItem("deimic-studio-ui", JSON.stringify({ simpleHouse: true }));
+  frame.src = "app-under-test?temperature#simulation";
+  const gauge = (key) => one(`[data-reading="${key}"]`);
+  await until(() => gauge("d3"));
+  const show = (at) => {
+    const slider = one(".sim-slider input");
+    slider.value = String(at);
+    slider.dispatchEvent(new Event("input"));
+    return gauge("d3").querySelector("input").value;
+  };
+  await until(() => one(".sim-log small").textContent);
+  out.gauges = all(".gauge span").map((n) => n.textContent);
+  out.before = [show(3600000), all(".sim-log li").length, one("[data-device=d3] small").textContent];
+  const field = gauge("d3").querySelector("input");
+  field.value = "18";
+  field.dispatchEvent(new Event("change"));
+  await until(() => all(".sim-log li").length === 1);
+  out.after = [show(0), show(3600000), show(7200000), one("[data-device=d3] small").textContent, one(".sim-stage .chips:not(.floors) .chip").textContent];
+  one(".sim-stage .chips:not(.floors) .chip").click();
+  await until(() => !all(".sim-log li").length);
+  show(0);
+  gauge("temp").lastChild.click(); // plus one for the whole period
+  await until(() => one(".sim-settings input[type=number]").value === "26");
+  out.start = [all(".sim-stage .chips:not(.floors) .chip").length, gauge("temp").querySelector("input").value];
+} catch (e) { out.crash = String(e.stack); }
+document.getElementById("out").textContent = JSON.stringify(out);
+</script>
+"""
+
 PLAN_TEST = """<!doctype html><meta charset="utf-8"><pre id="out">running</pre>
 <script type="module">
 import { DEPTH, arrange, moveItem, moveRoom, resizeRoom } from "./house-plan.js";
@@ -548,7 +640,8 @@ ARRANGE_TEST = MODEL_TEST.split("  const label = (id) =>")[0].replace("app-under
     for (let i = 0, still = 0, before = ""; i < 80 && still < 8; i++) {
       await fetch("api/catalog");
       await new Promise((r) => setTimeout(r, 60));
-      const now = all(".room-label").map((l) => l.style.transform).join();
+      const spots = all(".room-label").filter((l) => !l.hidden).map((l) => l.style.transform);
+      const now = spots.every(Boolean) ? spots.join() : `not drawn yet ${i}`;
       still = now === before ? still + 1 : 0;
       before = now;
     }
@@ -738,7 +831,7 @@ class BrowserStoreTests(HostedTestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             dom = subprocess.run(
                 [EDGE, "--headless=new", *(flags or ["--disable-gpu"]), f"--user-data-dir={Path(folder)}/profile",
-                 "--virtual-time-budget=20000", "--dump-dom", f"http://127.0.0.1:{self.port}/deimic/browser-test"],
+                 "--virtual-time-budget=40000", "--dump-dom", f"http://127.0.0.1:{self.port}/deimic/browser-test"],
                 capture_output=True, text=True, encoding="utf-8", timeout=90).stdout
         out = json.loads(html.unescape(re.search(r'<pre id="out">(.*?)</pre>', dom, re.DOTALL)[1]))
         self.assertNotIn("crash", out)
@@ -769,6 +862,22 @@ class BrowserStoreTests(HostedTestCase):
         self.assertEqual(out["floors"], [["Wszystkie piętra", "Piętro 1", "Piętro 2"], ["d0,d1", 2], ["d1", 1],
                                          ["d0", 1], ["d0,d1", 2]])
         self.assertEqual((out["touched"], out["simple"], out["again"]), (True, [True, False, True], True))
+
+    def test_options(self):
+        out = self.run_page(OPTIONS_TEST)
+        self.assertEqual((out["notice"], out["noticed"], out["again"]), ([False, True, False], [True, True], True))
+        self.assertEqual(out["menu"], [False, "true", True])
+        self.assertEqual(out["file"], ["deimic-urzadzenia.json", "version,kind,devices,places,layout", 100, 12, False])
+        self.assertEqual(out["question"], [True, True, False])
+        self.assertEqual(out["merged"], [2, 12, 900, "3,0"])
+        self.assertEqual((out["privacy"], out["erased"]), (True, True))
+
+    def test_temperature_is_seen_and_changed(self):
+        out = self.run_page(TEMPERATURE_TEST)
+        self.assertEqual(out["gauges"], ["na dworze °C", "Urządzenie 3 °C", "Urządzenie 7 °C"])
+        self.assertEqual(out["before"], ["21", 0, "nie grzeje, 21 °C"])
+        self.assertEqual(out["after"], ["21", "18", "18", "nie grzeje, 18 °C", "07:00:00 Urządzenie 3 °C → 18 ✕"])
+        self.assertEqual(out["start"], [0, "26"])
 
     def test_plan_of_the_house(self):
         out = self.run_page(PLAN_TEST)

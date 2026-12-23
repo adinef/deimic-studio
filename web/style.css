@@ -277,7 +277,7 @@ pre { flex: 1; min-height: 0; overflow: auto; margin: 0; font: 13px/1.6 var(--mo
 .timeline .bad { color: #ffb4ab; }
 
 /* dialog */
-.veil { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(56, 62, 66, .55); }
+.veil { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(56, 62, 66, .55); z-index: 60; }
 .dialog { width: min(640px, calc(100vw - 16px)); max-height: 92vh; overflow: auto; background: var(--module); border-top: 6px solid var(--anthracite); border-radius: 4px; padding: 18px; }
 .dialog .code-input { margin-top: 12px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
@@ -555,3 +555,23 @@ main.simulation { display: grid; grid-template-rows: minmax(0, 1fr); grid-templa
   .sim-catalogue { align-items: flex-start; max-height: 45dvh; }
   .sim-catalogue .picked { flex: none; width: min(300px, 80vw); margin: 0; padding: 0 12px 0 0; border: 0; border-right: 1px solid var(--line); }
 }
+
+/* readings at the shown moment */
+.gauges { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 4px 0; max-height: 120px; overflow: auto; }
+.gauge { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.gauge .button { min-width: 30px; padding: 3px 8px; }
+.gauge input { width: 62px; text-align: center; }
+.arranging .gauges { display: none; }
+
+/* options and the note about stored data */
+.options { position: relative; }
+.options-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; display: grid; width: min(320px, 92vw); padding: 5px; border-radius: 4px;
+  background: var(--module); box-shadow: 0 6px 24px #0006; }
+.options-menu[hidden], .notice[hidden] { display: none; }
+.options-menu button { padding: 8px 10px; border: 0; border-radius: 3px; background: none; color: var(--anthracite); text-align: left; cursor: pointer; }
+.options-menu button:hover, .options-menu button:focus-visible { background: var(--case); }
+.options-menu small { display: block; color: var(--muted); }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; flex: none; padding: 8px 18px; background: var(--anthracite); color: #fff; font-size: 14px; }
+.notice p { flex: 1 1 320px; margin: 0; }
+.privacy h3 { margin: 12px 0 4px; }
+.privacy ul { margin: 0; padding-left: 18px; }

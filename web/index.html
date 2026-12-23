@@ -16,12 +16,20 @@
       <button class="tab" data-view="simulation">Symulacja</button>
     </nav>
     <div id="save-state" class="save-state"></div>
-    <button id="export" class="head-button" title="Urządzenia, skrypty, bloki i ustawienia w jednym pliku">Eksportuj</button>
-    <button id="import" class="head-button">Importuj</button>
+    <div class="options">
+      <button id="options" class="head-button" aria-expanded="false" aria-controls="options-menu">Opcje ▾</button>
+      <div id="options-menu" class="options-menu" hidden>
+        <button id="export">Eksportuj wszystko<small>urządzenia, skrypty, bloki i ustawienia</small></button>
+        <button id="export-devices">Eksportuj same urządzenia<small>z pomieszczeniami i układem domu, bez skryptów</small></button>
+        <button id="import">Importuj z pliku…<small>pełny eksport albo same urządzenia</small></button>
+        <button id="privacy">Dane i prywatność<small>co i gdzie jest zapisywane</small></button>
+      </div>
+    </div>
     <input id="import-file" type="file" accept=".json,application/json" hidden>
   </header>
   <div id="banner" class="banner" hidden></div>
   <main id="view"></main>
+  <aside id="notice" class="notice" aria-label="Informacja o danych" hidden></aside>
   <div id="limit-toast" class="toast" hidden></div>
   <div id="dialog-host"></div>
   <script type="module" src="app.js"></script>

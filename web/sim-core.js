@@ -6,6 +6,7 @@
   // Everything the scripts can see: the clock, the devices and the memory. Time moves only through
   // advance(), which also finishes what the module does by itself: travel of rollers, timed outputs.
   // Numbers in env.weather, env.rooms and env.states may be [from, to]: they change over env.duration.
+  // A third element, [{ at, value }] in order, holds changes made by hand: each lasts until the next one.
   function createWorld(env) {
     const events = [];
     const globals = { ...(env.globals || {}) };
@@ -26,7 +27,9 @@
     const missing = (value) => value === undefined || value === null || value === "";
     function current(value) {
       if (!Array.isArray(value)) return value;
-      const [from, to] = value;
+      const [from, to, changes = []] = value;
+      const last = changes.findLast((change) => change.at <= elapsed);
+      if (last) return last.value;
       if (missing(from) || missing(to)) return missing(from) ? to : from;
       const share = env.duration ? Math.min(1, elapsed / env.duration) : 0;
       return Math.round((Number(from) + (Number(to) - Number(from)) * share) * 10) / 10;

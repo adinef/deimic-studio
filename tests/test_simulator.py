@@ -97,6 +97,9 @@ class SimulatorTests(unittest.TestCase):
         cases["warming"] = period([simple("if", match="all", conditions=[
             simple("weather", "c", metric="temp", op=">", value=25)], then=[lamp_on])],
             {"kind": "every", "minutes": 10}, weather={"temp": [20, 30]})
+        cases["by hand"] = period([simple("if", match="all", conditions=[
+            simple("weather", "c", metric="temp", op=">", value=25)], then=[lamp_on])],
+            {"kind": "every", "minutes": 10}, weather={"temp": [30, 30, [{"at": 0, "value": 10}, {"at": 1500000, "value": 26}]]})
         hold = [simple("hold", seconds=5, variable="v1", then=[lamp_on])]
         every = {"kind": "every", "minutes": 10}
         cases["repeated"] = period([
@@ -184,6 +187,7 @@ class SimulatorTests(unittest.TestCase):
 
     def test_weather_changes_over_the_period(self):
         self.assertEqual([at for at, _ in self.happened("warming")], [2400])
+        self.assertEqual([at for at, _ in self.happened("by hand")], [1800])  # 10 °C from the start, 26 °C after 25 minutes
 
     def test_repeated_commands_are_listed_only_when_they_change_something(self):
         first = ["Lampa w salonie: włączone", "Roleta łazienka: w dół"]

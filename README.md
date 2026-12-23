@@ -22,6 +22,7 @@ Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1
    chyba że w „Urządzeniach” wpiszesz mu inne. „Widok prosty” pokazuje dom płasko, także gdy przeglądarka nie obsługuje WebGL.
    Widok przesuwasz prawym przyciskiem myszy, strzałkami, WASD albo przyciskami na mapie. Dwuklik w pokój go przybliża,
    a „Schowaj ściany” odsłania wnętrza. Urządzenia bez pomieszczenia stoją na trawie przed domem.
+   Nad domem widać temperatury i inne odczyty w pokazanej chwili. Zmiana działa od tej chwili, a cofa ją kliknięcie jej na liście.
    **Tryb urządzania** zamienia ustawienia na katalog. Pomieszczenie, urządzenie albo mebel przeciągasz na mapę
    (albo klikasz i wskazujesz miejsce); przy urządzeniu studio pyta o etykietę, adres i numer.
    Kliknięty pokój ma do wyboru szerokość, długość oraz kolor ścian i podłogi. Kliknięte urządzenie możesz poprawić, przenieść
@@ -45,7 +46,7 @@ do środka bloków i na zewnątrz. Mniej używane przyciski są pod „⋯”.
 Przeglądarka daje ją tylko przez https. Bez tego otwiera się okno z kopiowaniem, plikiem, WhatsAppem
 i e-mailem.
 
-Dane są w pamięci przeglądarki, więc telefon i komputer mają osobne. Przenosi je „Eksportuj” i „Importuj”.
+Dane są w pamięci przeglądarki, więc telefon i komputer mają osobne. Przenosi je eksport i import w menu „Opcje”.
 
 ## Rolety otwarte częściowo
 
@@ -102,15 +103,19 @@ Wszystko (urządzenia, pomieszczenia, zmienne, własne bloki, skrypty i ustawien
 SQLite `data/dom.db`; stan sprzed ostatniego zapisu w `data/dom.db.bak`. Dane ze starszej wersji
 (`data/dom.json`) wczytują się do bazy same, a plik zostaje nietknięty.
 
-„Eksportuj” pobiera całość jako jeden plik JSON, „Importuj” **zastępuje** całość zawartością
-takiego pliku.
+W menu „Opcje” „Eksportuj wszystko” pobiera całość jako jeden plik JSON, a „Eksportuj same urządzenia” tylko urządzenia,
+pomieszczenia i układ domu z symulacji. „Importuj z pliku…” rozpoznaje oba: pełny eksport **zastępuje** całość,
+a plik z urządzeniami tylko te trzy rzeczy. Skrypty wtedy zostają, a studio wymieni te, którym zabraknie urządzeń.
 
 ## Wersja publiczna (serwer)
 
 `python start.py --hosted` słucha na porcie 9000 (IPv4 i IPv6), bez logowania. Serwer nie
 przechowuje niczego: dane każdego użytkownika leżą w pamięci jego przeglądarki, a do serwera
 trafiają tylko na czas sprawdzenia i wygenerowania kodu. „Pobierz pliki” ściąga skrypty na dysk.
-Wyczyszczenie danych strony usuwa wszystko, więc kopią zapasową jest „Eksportuj”.
+Wyczyszczenie danych strony usuwa wszystko, więc kopią zapasową jest „Eksportuj wszystko”.
+Studio nie używa plików cookie ani śledzenia. Przy pierwszym wejściu mówi o zapisie w `localStorage`, a „Opcje”, „Dane i prywatność”
+wymienia, co jest zapisywane i co trafia na serwer, i pozwala wszystko usunąć. Kto udostępnia studio innym, powinien sam dodać tam
+dane administratora i sprawdzić, co zapisują serwer pośredniczący (np. Caddy) i dostawca hostingu.
 
 Wdrożenie i aktualizacja na mikr.us (katalog `data/` nie jest wysyłany):
 
