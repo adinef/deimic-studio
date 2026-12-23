@@ -509,3 +509,4 @@ main.simulation { display: grid; grid-template-rows: minmax(0, 1fr); grid-templa
 .code-head { flex-wrap: wrap; }
 .read-note { padding: 6px 10px; border-left: 4px solid var(--earth); background: #f3f6d8; }
 .read-note .saved + .saved { margin-top: 4px; }
+.sim-clock.fast { color: #6d7d10; }

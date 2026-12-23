@@ -43,6 +43,7 @@ let round = 0;
 let nodes = {};
 let house = null; // the 3D model, null while it loads or when the simple view is on
 let houseShape = "";
+let calmSince = 0; // when playing: the moment since which nothing has been happening
 let tiles = []; // [{ device, paint, describe }]
 
 // ---- how a script is started
@@ -326,25 +327,35 @@ function nextMoment(at) {
   return next;
 }
 
+// How many times faster than the clock the simulation goes now. When nothing happens it speeds up
+// smoothly and slows down before the next change, so everything on the way can still be seen.
+const RAMP = 600; // milliseconds; the smaller, the more sudden
+function pace(next) {
+  if (!settings.skip || moving(position)) {
+    calmSince = position;
+    return settings.speed;
+  }
+  const fastest = Math.max(3600, span() / 60000); // an hour in a second, a whole week in about a minute
+  return settings.speed + Math.min(fastest, Math.max(0, Math.min(position - calmSince, next - position)) / RAMP);
+}
+
 function play(on) {
   playing = on && Boolean(result);
   nodes.play.textContent = playing ? "❚❚ Pauza" : "▶ Odtwórz";
+  nodes.clock.classList.remove("fast");
   if (!playing) return;
   if (position >= span()) position = 0;
+  calmSince = position;
   let last = performance.now();
   const mine = nodes;
   const step = (time) => {
     if (!playing || mine !== nodes || !nodes.house.isConnected) return;
-    const passed = Math.min(200, time - last) * settings.speed;
+    const next = nextMoment(position);
+    const speed = pace(next);
+    nodes.clock.classList.toggle("fast", speed > settings.speed * 2);
+    position = Math.min(span(), next, position + Math.min(100, Math.max(0, time - last)) * speed);
     last = time;
-    let target = position + passed;
-    if (settings.skip && !moving(position)) {
-      // Stop for a moment before something happens, so that the change can be seen.
-      const next = nextMoment(position);
-      target = next === Infinity ? span() : Math.max(target, next - 500 * settings.speed);
-      target = Math.min(target, Math.max(next, position));
-    }
-    position = Math.min(span(), target);
+    if (position === next) calmSince = position;
     paint();
     if (position >= span()) play(false);
     else requestAnimationFrame(step);
@@ -542,6 +553,7 @@ export function renderSimulation(root, application) {
       el("div", { class: "sim-player" }, nodes.play,
         el("button", { class: "button", title: "Resetuj: wróć do początku", "aria-label": "Resetuj", onclick: () => {
           position = 0; // when it is playing, it goes on from there
+          calmSince = 0;
           nodes.log.scrollTop = 0;
           paint();
         } }, "⏮", el("span", { class: "wide" }, " Resetuj")),
@@ -553,7 +565,7 @@ export function renderSimulation(root, application) {
         nodes.clock, el("div", { class: "sim-slider" }, nodes.slider, nodes.marks),
         selectBox(SPEEDS, settings.speed, (speed) => { settings.speed = speed; }),
         el("label", { class: "check" }, el("input", { type: "checkbox", checked: settings.skip,
-          onchange: (e) => { settings.skip = e.target.checked; } }), "pomijaj bezczynność"), nodes.view, nodes.viewNote),
+          onchange: (e) => { settings.skip = e.target.checked; } }), "przyspieszaj, gdy nic się nie dzieje"), nodes.view, nodes.viewNote),
       nodes.message, nodes.touches, nodes.model, nodes.house),
     el("aside", { class: "sim-log" }, el("div", { class: "sim-log-head" }, el("h3", {}, "Co się dzieje"), nodes.count), nodes.log));
   house = null;

@@ -217,8 +217,22 @@ try {
   await until(() => all(".sim-stage .chip").length === 1);
   const morning = show(3600000);
   out.touched = morning[0] !== "" && !morning[2];
+  // the time given to frames stands still without a window, so they get a clock that goes
+  const inner = frame.contentWindow;
+  inner.requestAnimationFrame = (run) => inner.setTimeout(() => run(inner.performance.now()), 16);
   one(".sim-player button", "Odtwórz").click();
   out.playing = await until(() => Number(one(".sim-slider input").value) > 3600000);
+  // when nothing happens it goes faster and faster, but without jumps
+  const places = [];
+  const watch = () => {
+    places.push(Number(one(".sim-slider input").value));
+    if (places.at(-1) < 3 * 3600000) inner.requestAnimationFrame(watch);
+  };
+  watch();
+  await until(() => places.at(-1) >= 3 * 3600000);
+  const moves = places.slice(1).map((at, i) => at - places[i]).filter((move) => move > 0);
+  out.moves = moves;
+  out.pace = [moves.length > 20, Math.max(...moves) <= 400000, Math.max(...moves) > 5 * moves[0]];
   one(".sim-player button[aria-label=Resetuj]").click();
   out.reset = [one(".sim-clock").textContent.slice(0, 5), one(".sim-player button").textContent.includes("Pauza")];
   out.banner = one("#banner").textContent;
@@ -530,7 +544,7 @@ class BrowserStoreTests(HostedTestCase):
         self.assertEqual((out["single"], out["joined"]), (True, [False, True, True, True]))
         self.assertEqual(out["stages"], [["", "0%", True], ["rgb(127, 0, 0)", "50%", True], ["rgb(255, 0, 0)", "100%", True]])
         self.assertEqual((out["clock"], out["touched"], out["playing"]), ("20:01:00", True, True))
-        self.assertEqual(out["reset"], ["06:00", True])
+        self.assertEqual((out["reset"], out["pace"]), (["06:00", True], [True] * 3), out["moves"])
 
     def test_browser_keeps_the_data(self):
         out = self.run_page(BROWSER_TEST.replace("HOME;", json.dumps(sample_home()) + ";", 1))
