@@ -61,7 +61,7 @@ function guess(script) {
 
 function planOf(script) {
   prefs.simulation ??= {};
-  return (prefs.simulation[script.id] ??= { use: script.tiles.length > 0, minutes: 15, time: "20:00", device: "", ...guess(script) });
+  return (prefs.simulation[script.id] ??= { off: false, minutes: 15, time: "20:00", device: "", ...guess(script) });
 }
 
 // ---- what a device shows at a moment
@@ -179,7 +179,7 @@ function usedDevices(scripts) {
   return app.home.devices.filter((d) => PICTURES[d.type] && (settings.all || used.has(d.id)));
 }
 
-const chosen = () => app.home.scripts.filter((script) => planOf(script).use && script.tiles.length);
+const chosen = () => app.home.scripts.filter((script) => !planOf(script).off && script.tiles.length);
 
 function touch(device) {
   const { value } = look(device, position);
@@ -498,10 +498,10 @@ function scriptRow(script) {
     }[plan.kind] || (() => deviceSelect(app, app.home.devices.filter((d) => TOUCHABLE.includes(d.type) && d.type !== "roller"),
       plan.device, "wybierz urządzenie", (id) => { plan.device = id; update(); }, {}));
     row.replaceChildren(...[
-      el("label", { class: "check" }, el("input", { type: "checkbox", checked: plan.use && script.tiles.length > 0,
-        disabled: !script.tiles.length, onchange: (e) => { plan.use = e.target.checked; update(); } }),
+      el("label", { class: "check" }, el("input", { type: "checkbox", checked: !plan.off && script.tiles.length > 0,
+        disabled: !script.tiles.length, onchange: (e) => { plan.off = !e.target.checked; update(); } }),
       script.name || "bez nazwy", script.tiles.length ? null : el("small", {}, " (pusty)")),
-      plan.use && script.tiles.length ? el("div", { class: "sim-trigger" },
+      !plan.off && script.tiles.length ? el("div", { class: "sim-trigger" },
         selectBox(TRIGGERS, plan.kind, (kind) => { plan.kind = kind; update(); }), param()) : null,
     ].filter(Boolean));
   }

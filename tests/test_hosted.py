@@ -336,8 +336,24 @@ CODE_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
   out.many = (await until(() => saved().scripts[0].tiles[0].params.devices.length === 2 && saved().scripts[0].tiles[0].params.devices))
     .map((id) => saved().devices.find((d) => d.id === id).label);
 
+  // the simulation is seen while the script is still empty
+  all("button").find((n) => n.textContent.includes("Nowy skrypt")).click();
+  await until(() => saved().scripts.length === 2);
+  one(".tab", "Symulacja").click();
+  await until(() => one(".sim-script"));
+  one(".tab", "Skrypty").click();
+  (await until(() => one(".code button", "Wklej kod"))).click();
+  one(".code-editor").value = "set_output_on(41, 0);";
+  one(".code-actions .primary").click();
+  await until(() => saved().scripts[1].tiles.length === 1);
+  one(".tab", "Symulacja").click();
+  out.simulated = Boolean(await until(() => all(".sim-script").length === 2 && one(".sim-log li")));
+  out.ticked = all(".sim-script .check input").map((n) => n.checked);
+  one(".tab", "Skrypty").click();
+  one(".pill").click();
+
   // code with a mistake, then a good one
-  one(".code button", "Wklej kod").click();
+  (await until(() => one(".code .line") && one(".code button", "Wklej kod"))).click();
   const area = one(".code-editor");
   out.filled = area.value.includes("set_roller_down(");
   area.value = "sleep(1);\\nset_output_on(41 0);";
@@ -548,6 +564,7 @@ class BrowserStoreTests(HostedTestCase):
     def test_code_and_devices_in_the_editor(self):
         out = self.run_page(CODE_TEST)
         self.assertEqual((out["types"], out["chosen"], out["filled"]), (1, True, True))
+        self.assertEqual((out["simulated"], out["ticked"]), (True, [True, True]))
         self.assertEqual(out["many"], ["Urządzenie 1", "Roleta nowa"])
         self.assertIn("Linia 2: brakuje", out["problem"])
         self.assertEqual((out["marked"], out["before"]), ("set_output_on(41 0);", 2))
