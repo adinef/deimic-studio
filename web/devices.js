@@ -23,7 +23,8 @@ function usedIn(app, id) {
   }).map((script) => script.name);
 }
 
-function remove(app, section, entry, after) {
+// done: what to redraw afterwards, the whole tab by default.
+export function remove(app, section, entry, done = () => app.render()) {
   const users = usedIn(app, entry.id);
   if (users.length) {
     dialog("Nie można usunąć", el("p", {}, `„${entry.label}” jest używane w skryptach: ${users.join(", ")}.`),
@@ -31,10 +32,9 @@ function remove(app, section, entry, after) {
     return;
   }
   confirmDialog("Usunąć?", `„${entry.label || "bez nazwy"}” zniknie z listy.`, "Usuń", () => {
-    app.home[section] = app.home[section].filter((item) => item !== entry);
-    after?.();
+    drop(app, section, entry.id);
     app.changed();
-    app.render();
+    done();
   });
 }
 
@@ -324,16 +324,16 @@ function importDialog(app) {
   ]);
 }
 
-function removeRoom(app, place) {
+export function removeRoom(app, place, done = () => app.render()) {
   const inside = app.home.devices.filter((d) => d.placeId === place.id).length;
-  if (!inside || usedIn(app, place.id).length) return remove(app, "places", place);
+  if (!inside || usedIn(app, place.id).length) return remove(app, "places", place, done);
   return confirmDialog("Usunąć pomieszczenie?",
     `„${place.label || "bez nazwy"}” zniknie z listy, a jego urządzenia (${inside}) zostaną bez pomieszczenia.`,
     "Usuń", () => {
-      for (const device of app.home.devices) if (device.placeId === place.id) device.placeId = "";
-      app.home.places = app.home.places.filter((item) => item !== place);
+      for (const device of app.home.devices) if (device.placeId === place.id) changeDevice(app, device, { placeId: "" });
+      drop(app, "places", place.id);
       app.changed();
-      app.render();
+      done();
     });
 }
 
@@ -394,6 +394,15 @@ function variablesPanel(app) {
 const SECTIONS = [["devices", "Urządzenia"], ["places", "Pomieszczenia"], ["variables", "Zmienne"]];
 
 let editor = null; // the edited copy; null means read-only
+
+// Changes and removes the same way: in the data and in the copy that is being edited.
+const copies = (app) => (editor && app !== editor ? [app.home, editor.home] : [app.home]);
+function drop(app, section, id) {
+  for (const home of copies(app)) home[section] = home[section].filter((entry) => entry.id !== id);
+}
+export function changeDevice(app, { id }, change) {
+  for (const home of copies(app)) Object.assign(home.devices.find((d) => d.id === id) || {}, structuredClone(change));
+}
 
 // Adds to the data. When the list is being edited, its copy gets the same, or saving it would delete them.
 export function addEntries(app, added) {

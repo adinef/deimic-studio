@@ -1,7 +1,7 @@
 // Textures, materials and shapes of the house. Everything is made here in code, so there is nothing to download,
 // and everything is shared: a hundred lamps are one shape on the graphics card.
 import * as THREE from "./three.module.min.js";
-import { WINDOW } from "./house-plan.js";
+import { FLOORS, WALLS, WINDOW } from "./house-plan.js";
 
 // The same "random" numbers every time, so the garden does not change with every edit.
 export function dice(seed) {
@@ -180,7 +180,6 @@ export function mould() {
       return add(geometry, color, x, y, z);
     },
     tube: (top, bottom, h, color, x, y, z, sides = 14) => add(new THREE.CylinderGeometry(top, bottom, h, sides), color, x, y, z),
-    wheel: (r, w, color, x, y, z) => add(new THREE.CylinderGeometry(r, r, w, 14).rotateZ(Math.PI / 2), color, x, y, z),
     disc: (r, w, color, x, y, z) => add(new THREE.CylinderGeometry(r, r, w, 20).rotateX(Math.PI / 2), color, x, y, z),
     ball: (r, color, x, y, z, flat = 1) => add(new THREE.SphereGeometry(r, 10, 7).scale(1, flat, 1), color, x, y, z),
     done() {
@@ -248,12 +247,11 @@ const SHAPES = {
     }
     return shape.done();
   },
+  board: () => mould().box(1.6, 2.65, 0.1, "#e4dfd2", 0, 1.32, 0).done(), // holds outdoors what hangs on a wall
   // furniture, every piece facing the front
   sofa: () => mould().box(2, 0.3, 0.85, "#4f7f8f", 0, 0.3, 0).box(2, 0.5, 0.22, "#456f7d", 0, 0.6, 0.32).box(0.2, 0.5, 0.85, "#456f7d", -0.9, 0.42, 0)
     .box(0.2, 0.5, 0.85, "#456f7d", 0.9, 0.42, 0).box(0.72, 0.12, 0.6, "#6a9cab", -0.38, 0.5, -0.08).box(0.72, 0.12, 0.6, "#6a9cab", 0.38, 0.5, -0.08)
     .box(0.4, 0.3, 0.12, "#e2b04a", -0.6, 0.68, 0.15).done(),
-  armchair: () => mould().box(0.85, 0.3, 0.8, "#b5654a", 0, 0.3, 0).box(0.85, 0.55, 0.2, "#a1573e", 0, 0.62, 0.3).box(0.16, 0.45, 0.8, "#a1573e", -0.35, 0.42, 0)
-    .box(0.16, 0.45, 0.8, "#a1573e", 0.35, 0.42, 0).done(),
   table: () => legs(mould().box(1, 0.06, 0.6, WOOD, 0, 0.4, 0), 0.42, 0.22, 0.38).box(0.3, 0.03, 0.2, "#d8dcd2", 0.2, 0.45, 0).done(),
   dining() {
     const shape = legs(mould().box(1.3, 0.07, 0.8, WOOD, 0, 0.74, 0), 0.55, 0.32, 0.72).ball(0.12, "#c94f3d", 0, 0.85, 0, 0.7);
@@ -271,12 +269,6 @@ const SHAPES = {
   desk: () => legs(mould().box(1.5, 0.06, 0.7, WOOD, 0, 0.74, -0.25), 0.68, 0.28, 0.72, -0.25).box(0.65, 0.4, 0.04, DARK, 0, 1.05, -0.4).box(0.08, 0.12, 0.06, DARK, 0, 0.82, -0.4)
     .box(0.5, 0.02, 0.18, "#d8dcd2", 0, 0.78, -0.12).box(0.48, 0.08, 0.48, "#3e4a50", 0, 0.45, 0.35).tube(0.04, 0.2, 0.42, DARK, 0, 0.21, 0.35).box(0.48, 0.5, 0.06, "#3e4a50", 0, 0.76, 0.58).done(),
   plant: () => mould().tube(0.2, 0.15, 0.32, "#b5654a", 0, 0.16, 0).ball(0.3, "#4d8a4a", 0, 0.62, 0, 1.2).ball(0.2, "#5fa05a", 0.14, 0.85, 0.05, 1.2).ball(0.18, "#437c41", -0.15, 0.78, -0.06, 1.2).done(),
-  car() {
-    const shape = mould().box(1.7, 0.5, 3.4, "#c23b33", 0, 0.5, 0).box(1.5, 0.42, 1.7, "#2f3b44", 0, 0.95, -0.15).box(1.4, 0.05, 1.5, "#c23b33", 0, 1.18, -0.15)
-      .box(0.35, 0.14, 0.03, "#fff3c4", -0.55, 0.55, 1.71).box(0.35, 0.14, 0.03, "#fff3c4", 0.55, 0.55, 1.71);
-    for (const x of [-0.8, 0.8]) for (const z of [-1.1, 1.1]) shape.wheel(0.3, 0.2, "#22272a", x, 0.3, z);
-    return shape.done();
-  },
   // garden
   tree: () => mould().tube(0.09, 0.14, 0.7, "#7a5638", 0, 0.35, 0, 7).tube(0, 0.75, 1.1, "#3f7a40", 0, 1.1, 0, 8).tube(0, 0.58, 0.95, "#4d8a4a", 0, 1.65, 0, 8).tube(0, 0.4, 0.8, "#5c9a55", 0, 2.15, 0, 8).done(),
   bush: () => mould().ball(0.42, "#4b8748", 0, 0.25, 0, 0.8).ball(0.3, "#5fa05a", 0.32, 0.2, 0.1, 0.8).ball(0.28, "#437c41", -0.3, 0.2, -0.05, 0.8).done(),
@@ -308,8 +300,7 @@ export function createAssets() {
     glass: lambert({ color: "#bfe0f5", transparent: true, opacity: 0.28, side: THREE.DoubleSide }),
     corners: new THREE.MeshBasicMaterial({ map: textures.corners, transparent: true, depthWrite: false }),
     arrow: new THREE.MeshBasicMaterial({ color: "#e06a10" }),
-    ...Object.fromEntries(["#d9b483", "#c69c6c", "#e0c79f", "#b3906a", "#cdbfa8"].map((tone, i) => [`wood${i}`, lambert({ color: tone, map: textures.wood })])),
-    ceramic: lambert({ color: "#dbe6e8", map: textures.ceramic }),
+    ...Object.fromEntries(Object.entries(FLOORS).map(([name, [, color, texture]]) => [name, lambert({ color, map: textures[texture] })])),
   };
   const shapes = {};
   return {
@@ -318,7 +309,8 @@ export function createAssets() {
     materials,
     // Made when first needed: most houses have no garage.
     shape: (name) => (shapes[name] ||= SHAPES[name]()),
-    floor: (room) => ({ bath: materials.ceramic, kitchen: materials.ceramic, garage: materials.paving }[room.kind] || materials[`wood${room.index % 5}`]),
+    floor: (name) => materials[name in FLOORS ? name : "oak"],
+    wall: (name) => (WALLS[name] || WALLS.cream)[1],
     dispose() {
       for (const item of [...Object.values(textures), ...Object.values(materials), ...Object.values(shapes)]) item.dispose();
     },

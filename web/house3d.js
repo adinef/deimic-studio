@@ -4,11 +4,12 @@
 import * as THREE from "./three.module.min.js";
 import { OrbitControls } from "./three.orbit.js";
 import { createAssets, dice } from "./house-assets.js";
-import { DEPTH, SPOT, WINDOW, arrange, moveInGarden, moveItem, moveRoom, newItem, newRoom } from "./house-plan.js";
+import { SPOT, WINDOW, arrange, moveInGarden, moveItem, moveRoom, newItem, newRoom, resizeRoom } from "./house-plan.js";
 import { createSky } from "./house-sky.js";
 
 const WALL = 2.6;
 const FLOOR = 0.12; // thickness
+const LOW = 0.15; // what is left of the walls when they are hidden
 const LIGHTS = 6; // real lights at once; the other lamps only glow
 const FEW = 14; // up to here every device keeps its caption
 const NEWS = 2500; // milliseconds for which a change is captioned in a larger house
@@ -18,8 +19,9 @@ const OFF = new THREE.Color("#8d9498");
 const percent = (color) => new THREE.Color().setRGB(color[0] / 100, color[1] / 100, color[2] / 100, THREE.SRGBColorSpace);
 
 // onTouch(id): a device was clicked. onArrange({ rooms, items }): something was moved by hand.
+// onSelect({ room, item }) or onSelect(null): what was picked for changing, a room (with its measures) or an item in it.
 // onPlace({ room, level, x, z, rooms }): a new thing was put down; room is a key, null for a new room.
-export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () => {} }) {
+export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () => {}, onSelect = () => {} }) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
   let sharpness = Math.min(2, window.devicePixelRatio || 1);
   renderer.setPixelRatio(sharpness);
@@ -35,7 +37,8 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 600);
   const controls = new OrbitControls(camera, surface);
-  Object.assign(controls, { enableDamping: true, maxPolarAngle: Math.PI * 0.48, minDistance: 5 });
+  Object.assign(controls, { enableDamping: true, screenSpacePanning: false, // the right button moves over the ground
+     maxPolarAngle: Math.PI * 0.48, minDistance: 5 });
   const coarse = window.matchMedia("(pointer: coarse)").matches;
   const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -49,6 +52,10 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     new THREE.LineBasicMaterial({ color: "#ffffff", depthTest: false }));
   outline.visible = false;
   outline.renderOrder = 50;
+  const chosen = outline.clone(); // around what is being changed
+  chosen.material = outline.material.clone();
+  chosen.material.color.set("#ffffff");
+  scene.add(chosen);
   const grid = new THREE.LineSegments(new THREE.BufferGeometry(),
     new THREE.LineBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.3, depthWrite: false }));
   grid.position.y = 0.015;
@@ -70,6 +77,9 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
   let hovered = null;
   let editing = false;
   let drag = null;
+  let selected = null; // the key of a room or of a piece of furniture
+  let walls = true;
+  const steering = new Set(); // where the user is moving the view to
   let armed = null; // a new thing that waits for its place: { type } or { room: true }
   let flight = null; // the camera on its way
   let gone = false;
@@ -163,6 +173,7 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     },
     strip(device, group, { width }) {
       const color = own(new THREE.MeshBasicMaterial({ color: OFF }));
+      if (!group.userData.indoors) put(group, assets.shape("board"), materials.wall, 0, 0, -0.06);
       put(group, unit, color, 0, WALL - 0.09, 0.06, false).scale.set(width, 0.09, 0.07);
       const glow = glowAt(group, 0, WALL - 0.09, 0.12);
       return { height: WALL + 0.2, from: WALL - 0.3, lamp: [0, WALL - 0.3, 0.7], paint(now, time) {
@@ -176,6 +187,7 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
       inside.position.y = WINDOW.bottom + WINDOW.height / 2;
       group.add(inside);
       const top = WINDOW.height / 2;
+      if (!group.userData.indoors) put(group, assets.shape("board"), materials.wall, 0, 0, -0.12);
       put(inside, assets.shape("windowFrame"), materials.solid);
       put(inside, assets.shape("glass"), materials.glass, 0, 0, 0, false);
       const slats = own(textures.slats.clone());
@@ -265,10 +277,11 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     if (device?.hidden) return;
     const group = new THREE.Group();
     group.position.set(item.x, 0, item.z);
+    group.userData.indoors = Boolean(room);
     parent.add(group);
     const target = { item, room, group };
     if (!device) {
-      put(group, assets.shape(item.kind), materials.solid);
+      put(group, assets.shape(item.kind), materials.solid).rotation.y = (item.turn * Math.PI) / 2;
       hit(group, item.width, 0.9, item.depth, 0, 0.45, 0, target);
       return;
     }
@@ -284,18 +297,20 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     const group = new THREE.Group();
     group.position.set(room.x, 0, room.z);
     parent.add(group);
-    const { width } = room;
-    const back = -DEPTH / 2;
-    put(group, metric(width, FLOOR, DEPTH), assets.floor(room), 0, -FLOOR / 2, 0, false);
+    const { width, depth } = room;
+    const back = -depth / 2;
+    const paint = assets.wall(room.look.wall);
+    put(group, metric(width, FLOOR, depth), assets.floor(room.look.floor), 0, -FLOOR / 2, 0, false);
     const shade = put(group, flat, materials.corners, 0, 0.006, 0, false);
-    shade.scale.set(width, 1, DEPTH);
+    shade.scale.set(width, 1, depth);
 
     // the back wall is built around its windows
-    const walls = assets.mould();
-    const bricks = (w, h, x, y) => { if (w > 0.01) walls.box(w, h, 0.14, "#f1ede2", x, y, back); };
+    const shape = assets.mould();
+    const bricks = (w, h, x, y) => { if (w > 0.01) shape.box(w, h, 0.14, paint, x, y, back); };
     const windows = room.items.filter((item) => item.spot === "window" && !item.device.hidden).sort((a, b) => a.x - b.x);
     const above = WINDOW.bottom + WINDOW.height;
-    if (windows.length) {
+    if (!walls) bricks(width, LOW, 0, LOW / 2);
+    else if (windows.length) {
       bricks(width, WINDOW.bottom, 0, WINDOW.bottom / 2);
       bricks(width, WALL - above, 0, (WALL + above) / 2);
       let from = -width / 2;
@@ -305,19 +320,20 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
       }
       bricks(width / 2 - from, WINDOW.height, (from + width / 2) / 2, WINDOW.bottom + WINDOW.height / 2);
     } else bricks(width, WALL, 0, WALL / 2);
-    walls.box(width + 0.04, 0.06, 0.2, "#8c8577", 0, WALL + 0.03, back).box(width, 0.1, 0.04, "#cfc8b8", 0, 0.05, back + 0.09);
+    shape.box(width + 0.04, 0.06, 0.2, "#8c8577", 0, (walls ? WALL : LOW) + 0.03, back).box(width, 0.1, 0.04, "#cfc8b8", 0, 0.05, back + 0.09);
     for (const side of [-1, 1]) {
-      walls.box(0.1, 0.5, DEPTH, "#e4dfd2", (side * width) / 2, 0.25, 0).box(0.14, 0.05, DEPTH, "#8c8577", (side * width) / 2, 0.52, 0);
+      const high = walls ? 0.5 : LOW;
+      shape.box(0.1, high, depth, paint, (side * width) / 2, high / 2, 0).box(0.14, 0.05, depth, "#8c8577", (side * width) / 2, high + 0.02, 0);
     }
-    put(group, own(walls.done()), materials.wall);
+    put(group, own(shape.done()), materials.wall);
 
-    hit(group, width, FLOOR, DEPTH, 0, -FLOOR / 2, 0, { room, floor, group });
+    hit(group, width, FLOOR, depth, 0, -FLOOR / 2, 0, { room, floor, group });
     for (const item of room.items) buildItem(group, item, room);
     const label = document.createElement("div");
     label.className = "room-label";
     label.textContent = room.label;
     labels.append(label);
-    roomLabels.push({ label, group, room, floor, spot: [-width / 2 + 0.2, 0.1, DEPTH / 2] });
+    roomLabels.push({ label, group, room, floor, spot: [-width / 2 + 0.2, 0.1, depth / 2] });
   }
   const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 
@@ -445,6 +461,7 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     camera.updateProjectionMatrix();
     sky.place(home, size);
     if (state) show(state);
+    mark();
     dirty = shadows = true;
   }
 
@@ -485,6 +502,44 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
       flight = { from: camera.position.clone(), target: controls.target.clone(), to: view, start: performance.now() };
     }
     dirty = true;
+  }
+
+  // Moves the view over the island; keys and the buttons on the picture do the same.
+  const DIRECTIONS = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+  function steer(passed) {
+    const ahead = controls.target.clone().sub(camera.position).setY(0).normalize();
+    const step = (camera.position.distanceTo(controls.target) * Math.min(100, passed)) / 1400;
+    for (const way of steering) {
+      if (way === "in" || way === "out") {
+        const span = camera.position.clone().sub(controls.target);
+        const far = THREE.MathUtils.clamp(span.length() * (1 + (way === "in" ? -1 : 1) * Math.min(100, passed) * 0.0012), controls.minDistance, controls.maxDistance);
+        camera.position.copy(controls.target).addScaledVector(span.normalize(), far);
+        continue;
+      }
+      const [x, z] = DIRECTIONS[way];
+      const move = new THREE.Vector3(-ahead.z * x - ahead.x * z, 0, ahead.x * x - ahead.z * z).multiplyScalar(step);
+      camera.position.add(move);
+      controls.target.add(move);
+    }
+    dirty = true;
+  }
+  // The view never leaves the island.
+  function stayHere() {
+    const { x, z } = controls.target;
+    const dx = THREE.MathUtils.clamp(x, -size.width / 2 - 2, size.width / 2 + 2) - x;
+    const dz = THREE.MathUtils.clamp(z, -size.depth / 2 - 2, size.depth / 2 + 2) - z;
+    if (!dx && !dz) return;
+    controls.target.x += dx;
+    controls.target.z += dz;
+    camera.position.x += dx;
+    camera.position.z += dz;
+  }
+
+  // A closer look at one room.
+  function visit({ group, room }) {
+    const target = group.getWorldPosition(new THREE.Vector3());
+    const away = camera.position.clone().sub(controls.target).normalize().multiplyScalar(Math.max(9, Math.max(room.width, room.depth) * 2));
+    fly({ position: target.clone().add(away), userData: { target } }, true);
   }
 
   function travel(now) {
@@ -609,7 +664,7 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
   }
   const outlineOf = (target, legal = true) => (target.item
     ? frameAt(target.group.parent, target.group.position.x, target.group.position.z, target.item.width, target.thing?.height ?? 1, Math.max(0.5, target.item.depth), legal)
-    : frameAt(target.group.parent, target.group.position.x, target.group.position.z, target.room.width, WALL, DEPTH, legal));
+    : frameAt(target.group.parent, target.group.position.x, target.group.position.z, target.room.width, walls ? WALL : LOW, target.room.depth, legal));
 
   function grab(event) {
     // The name of a room is its handle: in a crowded room there is no free floor to take.
@@ -647,10 +702,30 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     target.group.position.set(x, 0, z);
     outline.visible = false;
     dirty = shadows = true;
+    if (dropped && !moved) select(target);
     if (!done) return;
     if (target.item) onArrange({ rooms: {}, items: { [target.item.key]: [x, z] } });
     else onArrange({ rooms: roomsWith(target.floor, target.room.key, x, z), items: {} });
   }
+  function select(target) {
+    const room = target?.room;
+    const item = target?.item;
+    selected = item?.key ?? room?.key ?? null;
+    mark();
+    onSelect(target ? { item, room: room && { key: room.key, label: room.label, width: room.width, depth: room.depth, least: room.least, look: room.look } } : null);
+  }
+  // After every rebuild the marked thing is a new one.
+  function mark() {
+    const target = editing && selected && hits.map((h) => h.userData).find((data) => (data.item ?? data.room).key === selected);
+    chosen.visible = Boolean(target);
+    dirty = true;
+    if (!target) return;
+    outlineOf(target);
+    chosen.position.copy(outline.position);
+    chosen.scale.copy(outline.scale);
+    outline.visible = false;
+  }
+
   // Once a room is moved by hand, its neighbours have to stay where they are too.
   const roomsWith = (floor, key, x, z) => ({ ...Object.fromEntries(floor.rooms.map((room) => [room.key, [room.x, room.z]])), ...(key ? { [key]: [x, z] } : {}) });
 
@@ -663,10 +738,10 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
       const point = onLevel(parent);
       if (!point) return null;
       const at = moveRoom(floor, newRoom, point.x, point.z);
-      frameAt(parent, at.x, at.z, newRoom.width, WALL, DEPTH, at.legal);
+      frameAt(parent, at.x, at.z, newRoom.width, WALL, newRoom.depth, at.legal);
       return at.legal ? { room: null, level: floor.level, x: at.x, z: at.z, rooms: roomsWith(floor) } : null;
     }
-    const item = newItem(armed.type);
+    const item = newItem(armed);
     const target = item.spot === "garden" ? null : under(event, (data) => !data.item);
     if (target) {
       const point = onLevel(target.group);
@@ -677,7 +752,7 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     const point = onLevel(root);
     if (!point) return null;
     const at = moveInGarden(plan, item, point.x, point.z);
-    const legal = item.spot === "garden" && at.legal;
+    const legal = !armed.furniture && at.legal;
     frameAt(root, at.x, at.z, item.width, 1, Math.max(0.5, item.depth), legal);
     return legal ? { room: null, level: null, x: at.x, z: at.z } : null;
   }
@@ -697,9 +772,35 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
   }
 
   let pressed = null;
+  const KEYS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", KeyA: "left", KeyD: "right", KeyW: "up", KeyS: "down" };
+  window.addEventListener("keydown", (event) => {
+    if (!KEYS[event.code] || event.ctrlKey || event.metaKey || event.altKey || !host.clientWidth) return;
+    if (event.target.closest?.("input, select, textarea, [contenteditable], .dialog")) return;
+    event.preventDefault();
+    flight = null;
+    steering.add(KEYS[event.code]);
+  }, { signal: listening.signal });
+  window.addEventListener("keyup", (event) => steering.delete(KEYS[event.code]), { signal: listening.signal });
+  window.addEventListener("blur", () => steering.clear(), { signal: listening.signal });
+
+  const pad = document.createElement("div");
+  pad.className = "house-pad";
+  for (const [way, sign, name] of [["up", "▲", "Widok w głąb"], ["left", "◀", "Widok w lewo"], ["right", "▶", "Widok w prawo"],
+    ["down", "▼", "Widok do przodu"], ["in", "+", "Przybliż"], ["out", "−", "Oddal"]]) {
+    const button = document.createElement("button");
+    Object.assign(button, { type: "button", className: way, textContent: sign, title: name });
+    button.setAttribute("aria-label", name);
+    button.addEventListener("pointerdown", () => { flight = null; steering.add(way); });
+    for (const end of ["pointerup", "pointerleave", "pointercancel"]) button.addEventListener(end, () => steering.delete(way));
+    button.addEventListener("contextmenu", (event) => event.preventDefault());
+    button.addEventListener("click", (event) => { if (!event.detail) { steering.clear(); steering.add(way); steer(100); steering.clear(); } }); // from the keyboard
+    pad.append(button);
+  }
+  host.append(pad);
   const listen = (kind, run) => host.addEventListener(kind, run, { capture: true, signal: listening.signal });
   // In the capture phase, so before the camera takes the pointer.
   listen("pointerdown", (event) => {
+    pressed = null;
     const handle = editing && !armed && event.target.className === "room-label";
     if ((event.target !== surface && !handle) || event.button) return;
     pressed = { x: event.clientX, y: event.clientY };
@@ -725,7 +826,7 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     }
     if (!pressed || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 6) return;
     if (armed) { drop(event); return; }
-    if (editing) return;
+    if (editing) { select(null); return; }
     const target = under(event, (data) => Boolean(data.thing));
     hovered = target;
     dirty = true;
@@ -733,13 +834,18 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     target.thing.pop = performance.now();
     onTouch(target.thing.id);
   });
+  listen("dblclick", (event) => {
+    if (event.target !== surface || armed) return;
+    const target = under(event, (data) => !data.item);
+    if (target) visit(target);
+  });
   listen("pointercancel", () => { if (drag) { release(false); controls.enabled = true; } });
   controls.addEventListener("change", () => { dirty = true; });
 
   // One finger scrolls the page on a phone and two turn the house; when arranging, one finger moves things.
   function fingers() {
     if (!coarse) return;
-    controls.touches = { ONE: editing ? THREE.TOUCH.ROTATE : null, TWO: THREE.TOUCH.DOLLY_ROTATE };
+    controls.touches = { ONE: editing ? THREE.TOUCH.ROTATE : null, TWO: editing ? THREE.TOUCH.DOLLY_PAN : THREE.TOUCH.DOLLY_ROTATE };
     surface.style.touchAction = editing ? "none" : "pan-y";
   }
   fingers();
@@ -772,12 +878,13 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     clear();
     sky.dispose();
     assets.dispose();
-    for (const item of [unit, flat, outline.geometry, outline.material, grid.geometry, grid.material]) item.dispose();
+    for (const item of [unit, flat, outline.geometry, outline.material, chosen.material, grid.geometry, grid.material]) item.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
   }
 
   // On a slow computer the picture gets less sharp rather than jerky.
+  let ticked = 0;
   let slow = 0;
   let last = 0;
   function pace(now) {
@@ -797,7 +904,10 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     requestAnimationFrame(frame);
     const now = performance.now();
     if (flight) travel(now);
+    if (steering.size) steer(now - ticked);
+    ticked = now;
     controls.update();
+    if (!flight) stayHere();
     if (!state || !plan || !(dirty || (lively && !calm))) return undefined;
     dirty = false;
     pace(now);
@@ -814,12 +924,26 @@ export function createHouse(host, { onTouch, onArrange = () => {}, onPlace = () 
     build, show, dispose, arm, drop,
     aim: (event) => armed && aim(event),
     reset() { if (home) fly(home, true); },
+    showWalls(on) { walls = on; }, // from the next build
+    // Where the rooms of the floor stand after one of them has got new measures.
+    resized(key, width, depth) {
+      const floor = plan.floors.find((f) => f.rooms.some((room) => room.key === key));
+      return resizeRoom(floor, floor.rooms.find((room) => room.key === key), width, depth);
+    },
     edit(on) {
       editing = on;
+      select(null);
       grid.visible = on;
       hovered = null;
       arm(null);
       fingers();
+    },
+    // Where a thing is on the screen, for tests.
+    locate(id) {
+      const box = hits.find(({ userData: { item, room } }) => (item ?? room).key === id);
+      const at = box.localToWorld(new THREE.Vector3(0, 0.35, 0)).project(camera); // near the top, where less is in the way
+      const area = surface.getBoundingClientRect();
+      return [area.left + ((at.x + 1) / 2) * area.width, area.top + ((1 - at.y) / 2) * area.height];
     },
     stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, sharpness }),
   };

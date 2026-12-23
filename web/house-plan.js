@@ -1,9 +1,11 @@
 // Where everything in the house stands. Only numbers, no drawing, so it is easy to test.
 // Rooms have x, z of their middle on their floor; things have x, z from the middle of their room.
-// layout: { rooms: { key: [x, z] }, items: { key: [x, z] } }, what the user moved by hand.
+// layout: what the user arranged by hand. rooms: { key: [x, z] }, items: { key: [x, z] },
+// looks: { room key: { width, depth, wall, floor } }, furniture: [{ id, kind, room, turn }]
 
 export const GRID = 0.5;
-export const DEPTH = 5; // of a room
+export const DEPTH = 5; // of a room, unless the user made it longer
+export const LIMITS = { width: 20, depth: 15, shortest: 3 };
 export const STEP = 2.1; // how much higher every next floor stands when all are shown
 export const WINDOW = { width: 1.2, bottom: 0.85, height: 1.35 };
 const CORRIDOR = 2; // between two rows of one floor, so that walls do not hide what is behind them
@@ -13,21 +15,16 @@ export const SPOT = { output: "lamp", dimmer: "lamp", rgb: "strip", roller: "win
   recuperator: "unit", input: "unit", watering: "garden" };
 const SIZE = { lamp: [0.8, 0.8], unit: [1, 0.7], window: [WINDOW.width + 0.1, 0.4], garden: [2, 2] };
 
-// Furniture by the name of a room: [kind, width, depth, wanted place across from -1 to 1, wanted place in depth].
-const FURNITURE = {
-  living: [["sofa", 2, 0.9, 0, 0.65], ["table", 1, 0.6, 0, 0.1], ["plant", 0.5, 0.5, -1, -0.3]],
-  kitchen: [["counter", 2.2, 0.7, -1, 0], ["dining", 1.5, 1.5, 0.4, 0.5]],
-  bath: [["tub", 1.8, 0.8, -1, 0.6], ["basin", 0.6, 0.5, 1, 0.2]],
-  bed: [["bed", 1.7, 2.1, 0, 0.35], ["plant", 0.5, 0.5, 1, 0.8]],
-  office: [["desk", 1.5, 1.3, 0, 0.3], ["plant", 0.5, 0.5, 1, 0.8]],
-  garage: [["car", 1.8, 3.4, 0, 0.6]],
-  hall: [["plant", 0.5, 0.5, 1, 0.8]],
-  other: [["armchair", 0.9, 0.9, -0.5, 0.5], ["plant", 0.5, 0.5, 1, 0.8]],
-};
-const NAMES = [["bath", /łazien|lazien|toalet|\bwc\b|praln/], ["kitchen", /kuch|jadaln/], ["living", /salon|dzienn/],
-  ["bed", /sypialn|dzieci|gościn/], ["office", /biur|gabinet/], ["garage", /garaż|garaz/],
-  ["hall", /\bhol\b|hall|koryt|przedpok|wiatrołap|schod/]];
-export const roomKind = (label) => (NAMES.find(([, name]) => name.test(label.toLowerCase())) || ["other"])[0];
+// kind: [width, depth]; furniture is only for looks and stands where the user puts it.
+export const FURNITURE = { sofa: [2, 0.9], table: [1, 0.6], dining: [1.5, 1.5], counter: [2.2, 0.7], bed: [1.7, 2.1],
+  desk: [1.5, 1.3], tub: [1.8, 0.8], basin: [0.6, 0.5], plant: [0.5, 0.5] };
+
+// What the user can choose: name: [caption, colour, texture]
+export const FLOORS = { oak: ["Jasne drewno", "#d9b483", "wood"], walnut: ["Ciemne drewno", "#9b7350", "wood"],
+  white: ["Jasne płytki", "#dbe6e8", "ceramic"], slate: ["Ciemne płytki", "#7e8b92", "ceramic"],
+  carpet: ["Szara wykładzina", "#a3a7ab", "plaster"], concrete: ["Bruk", "#d0c9bb", "paving"] };
+export const WALLS = { cream: ["Kremowe", "#f1ede2"], grey: ["Szare", "#c3c8ca"], blue: ["Niebieskie", "#a9c8de"],
+  green: ["Zielone", "#b4cda4"], yellow: ["Żółte", "#f0d894"], brick: ["Ceglane", "#d39a80"] };
 
 const snap = (value, grid = GRID) => Math.round(value / grid) * grid;
 const clamp = (value, low, high) => (low > high ? 0 : Math.min(high, Math.max(low, value)));
@@ -44,11 +41,11 @@ function roomWidth(devices) {
 export const clampItem = (item, room, x, z) => [
   clamp(x, -(room.width - item.width) / 2 + 0.1, (room.width - item.width) / 2 - 0.1),
   item.spot === "window" || item.spot === "strip" ? item.z
-    : clamp(z, -(DEPTH - item.depth) / 2 + 0.1, (DEPTH - item.depth) / 2 - 0.1),
+    : clamp(z, -(room.depth - item.depth) / 2 + 0.1, (room.depth - item.depth) / 2 - 0.1),
 ];
 
 function placeDevices(room) {
-  const back = -DEPTH / 2;
+  const back = -room.depth / 2;
   const of = (spot) => room.devices.filter((d) => SPOT[d.type] === spot);
   const items = [];
   const add = (device, x, z, width = SIZE[SPOT[device.type]][0]) => items.push({
@@ -58,26 +55,19 @@ function placeDevices(room) {
   of("unit").forEach((d, i, all) => add(d, spread(all.length, room.width - 0.5, i), back + 0.6));
   of("lamp").forEach((d, i, all) => {
     const row = Math.ceil(all.length / 2);
-    if (all.length < 3) add(d, (i ? -1 : 1) * (room.width / 2 - 0.6), -0.7); // the middle is for furniture
-    else add(d, spread(i < row ? row : all.length - row, room.width - 0.5, i % row), i < row ? -0.4 : 1.6);
+    if (all.length < 3) add(d, (i ? -1 : 1) * (room.width / 2 - 0.6), back + 1.8); // the middle is for furniture
+    else add(d, spread(i < row ? row : all.length - row, room.width - 0.5, i % row), i < row ? back + 2.1 : room.depth / 2 - 0.9);
   });
   return items;
 }
 
-// Furniture takes only what the devices leave free; a crowded room gets none.
-function furnish(room, taken) {
-  const placed = taken.filter((item) => item.spot === "lamp" || item.spot === "unit");
-  return FURNITURE[room.kind].flatMap(([kind, width, depth, across, along]) => {
-    const item = { key: `${room.key}/${kind}`, spot: "furniture", kind, width, depth };
-    const best = [across, across / 2, 0, -across / 2, -across].flatMap((a) => [along, 0.4, 0, 0.9].map((b) => {
-      const [x, z] = clampItem(item, room, (a * room.width) / 2, (b * DEPTH) / 2);
-      return { ...item, x, z };
-    })).find((spot) => !placed.some((other) => touching(spot, other)));
-    if (!best) return [];
-    placed.push(best);
-    return [best];
-  });
-}
+// furniture: [{ id, kind, room, turn }], turn: quarters of a circle
+const placeFurniture = (room, furniture) => furniture.filter((piece) => piece.room === room.key && FURNITURE[piece.kind])
+  .map(({ id, kind, turn = 0 }) => ({ key: id, spot: "furniture", kind, turn, x: 0, z: 0, ...turned(kind, turn) }));
+const turned = (kind, turn) => {
+  const [width, depth] = FURNITURE[kind];
+  return turn % 2 ? { width: depth, depth: width } : { width, depth };
+};
 
 // ---- rooms of one floor
 
@@ -93,13 +83,15 @@ function rows(rooms, longest) {
       last.width += room.width;
     }
   }
-  found.forEach((row, index) => {
+  let front = DEPTH / 2;
+  found.forEach((row) => {
     let x = snap(-row.width / 2);
     for (const room of row.rooms) {
       room.x = x + room.width / 2;
-      room.z = -index * (DEPTH + CORRIDOR);
+      room.z = front - room.depth / 2;
       x += room.width;
     }
+    front -= Math.max(...row.rooms.map((room) => room.depth)) + CORRIDOR;
   });
 }
 
@@ -119,13 +111,17 @@ function placeRooms(rooms, stored, longest) {
 
 const bounds = (rooms) => ({
   left: Math.min(...rooms.map((r) => r.x - r.width / 2)), right: Math.max(...rooms.map((r) => r.x + r.width / 2)),
-  back: Math.min(...rooms.map((r) => r.z - DEPTH / 2)), front: Math.max(...rooms.map((r) => r.z + DEPTH / 2)),
+  back: Math.min(...rooms.map((r) => r.z - r.depth / 2)), front: Math.max(...rooms.map((r) => r.z + r.depth / 2)),
 });
 
-// rooms: [{ key, label, level, devices: [{ id, type }], outside }], outside: only its devices count, there are no walls; aspect: width to height of the picture
+// rooms: [{ key, label, level, devices: [{ id, type }], outside }], outside: its devices stand on the grass; aspect: width to height of the picture
 export function arrange(rooms, layout = {}, aspect = 1.5) {
-  const moved = { rooms: {}, items: {}, ...layout };
-  const all = rooms.filter((room) => !room.outside).map((room, index) => ({ ...room, index, kind: roomKind(room.label), depth: DEPTH, width: roomWidth(room.devices) }));
+  const moved = { rooms: {}, items: {}, looks: {}, furniture: [], ...layout };
+  const all = rooms.filter((room) => !room.outside).map((room) => {
+    const look = moved.looks[room.key] || {};
+    const least = roomWidth(room.devices); // the devices always have to fit
+    return { ...room, look, least, width: Math.max(least, look.width || 0), depth: look.depth || DEPTH };
+  });
   const longest = Math.max(14 * aspect, ...all.map((room) => room.width),
     Math.sqrt(all.reduce((sum, room) => sum + room.width, 0) * DEPTH * aspect * 1.3));
   const floors = [];
@@ -140,23 +136,29 @@ export function arrange(rooms, layout = {}, aspect = 1.5) {
   }
   for (const room of all) {
     room.items = placeDevices(room);
-    room.items.push(...furnish(room, room.items));
+    room.items.push(...placeFurniture(room, moved.furniture));
     for (const item of room.items) {
       const at = moved.items[item.key];
       if (at) [item.x, item.z] = clampItem(item, room, ...at);
     }
   }
-  const left = Math.min(0, ...floors.map((f) => f.box.left));
-  const right = Math.max(0, ...floors.map((f) => f.box.right));
-  const sprinklers = rooms.flatMap((room) => room.devices.filter((d) => SPOT[d.type] === "garden"));
-  const garden = sprinklers.map((device, i) => {
-    const [x, z] = moved.items[device.id] || [spread(sprinklers.length, Math.max(right - left, sprinklers.length * 2.6), i) + (left + right) / 2, 1.8];
-    return { key: device.id, spot: "garden", device, x, z, width: 2, depth: 2 };
+  // the middle of the island is where the rooms are, wherever they were moved
+  const left = floors.length ? Math.min(...floors.map((f) => f.box.left)) : 0;
+  const right = floors.length ? Math.max(...floors.map((f) => f.box.right)) : 0;
+  // On the grass in front of the house: everything without a room, and sprinklers of any room.
+  const outdoors = rooms.flatMap((room) => room.devices.filter((d) => room.outside || SPOT[d.type] === "garden"));
+  const inRow = Math.max(1, Math.floor(Math.max(right - left, 8) / 2.2));
+  const garden = [];
+  outdoors.forEach((device, i) => {
+    const row = Math.floor(i / inRow);
+    const [x, z] = moved.items[device.id]
+      || [spread(Math.min(inRow, outdoors.length - row * inRow), Math.max(right - left, 8), i % inRow) + (left + right) / 2, 1.8 + row * 2.2];
+    garden.push({ ...newItem(device), key: device.id, device, x, z });
   });
   if (!floors.length) floors.push({ level: 1, rooms: [], box: { left: 0, right: 0, back: 0, front: 0 }, y: 0, z: 0 });
   const box = { left: Math.min(left, ...garden.map((g) => g.x - 1)), right: Math.max(right, ...garden.map((g) => g.x + 1)),
     back: Math.min(edge, ...garden.map((g) => g.z - 1)), front: Math.max(0, ...garden.map((g) => g.z + 1)) };
-  return { floors, garden, box, steep: floors.some((f) => f.rooms.some((r) => f.rooms.some((o) => o.z < r.z - DEPTH / 2))) };
+  return { floors, garden, box, steep: floors.some((f) => f.rooms.some((r) => f.rooms.some((o) => o.z < r.z - r.depth / 2))) };
 }
 
 // ---- moving by hand: each gives { x, z, legal }
@@ -172,7 +174,7 @@ function nearest(at, step, free, fit = (x, z) => [x, z]) {
   return { x: at.x, z: at.z, legal: false };
 }
 
-export const moveRoom = (floor, room, x, z) => nearest({ ...room, x: snap(x - room.width / 2) + room.width / 2, z: snap(z) }, GRID,
+export const moveRoom = (floor, room, x, z) => nearest({ ...room, x: snap(x - room.width / 2) + room.width / 2, z: snap(z - room.depth / 2) + room.depth / 2 }, GRID,
   (at) => !floor.rooms.some((other) => other.key !== room.key && touching(at, other)));
 
 export function moveItem(room, item, x, z) {
@@ -182,17 +184,41 @@ export function moveItem(room, item, x, z) {
     (a, b) => clampItem(item, room, a, b));
 }
 
+// Longer or shorter: the left and the back wall stay, the neighbours to the right and in front make way.
+// Gives the new places of the rooms of this floor.
+export function resizeRoom(floor, room, width, depth) {
+  const rooms = floor.rooms.map((r) => (r.key === room.key
+    ? { ...r, width, depth, x: r.x + (width - r.width) / 2, z: r.z + (depth - r.depth) / 2 } : { ...r }));
+  const push = (axis, side) => {
+    const settled = [rooms.find((r) => r.key === room.key)];
+    for (const other of rooms.filter((r) => r.key !== room.key).sort((a, b) => a[axis] - b[axis])) {
+      if (other[axis] > room[axis]) {
+        for (let near = settled.find((s) => touching(s, other)); near; near = settled.find((s) => touching(s, other))) {
+          other[axis] = near[axis] + (near[side] + other[side]) / 2;
+        }
+      }
+      settled.push(other);
+    }
+  };
+  if (width > room.width) push("x", "width");
+  if (depth > room.depth) push("z", "depth");
+  return Object.fromEntries(rooms.map((r) => [r.key, [r.x, r.z]]));
+}
+
 // A thing that is not in the house yet, for trying places before it is put down.
-export const newItem = (type) => {
+export const newItem = ({ type, furniture }) => {
+  if (furniture) return { key: "", spot: "furniture", x: 0, z: 0, ...turned(furniture, 0) };
   const spot = SPOT[type];
   const [width, depth] = SIZE[spot] || [1.5, 0.3];
-  return { key: "", spot, width, depth, x: 0, z: spot === "window" ? -DEPTH / 2 : -DEPTH / 2 + 0.07 };
+  return { key: "", spot, width, depth, x: 0, z: 0 };
 };
 export const newRoom = { key: "", width: 4, depth: DEPTH, x: 0, z: 0 };
 
 export function moveInGarden(plan, item, x, z) {
   const { box } = plan;
-  const at = { ...item, x: snap(clamp(x, box.left - LAWN, box.right + LAWN)), z: snap(clamp(z, box.back - LAWN, box.front + LAWN)) };
+  const fit = (a, b) => [snap(clamp(a, box.left - LAWN, box.right + LAWN)), snap(clamp(b, box.back - LAWN, box.front + LAWN))];
+  const [left, back] = fit(x, z);
   const house = plan.floors.flatMap((floor) => floor.rooms.map((room) => ({ ...room, z: room.z + floor.z })));
-  return { x: at.x, z: at.z, legal: !house.some((room) => touching(at, room)) };
+  const others = plan.garden.filter((other) => other.key !== item.key);
+  return nearest({ ...item, x: left, z: back }, GRID, (at) => !house.some((room) => touching(at, room)) && !others.some((other) => touching(at, other)), fit);
 }

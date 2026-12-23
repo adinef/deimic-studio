@@ -1,8 +1,9 @@
 // The "Symulacja" tab: scripts run over a chosen period and the house shows what they do.
 import * as api from "./api.js";
 import { allSpecs } from "./blocks.js";
-import { addDialog, addEntries, walk } from "./devices.js";
+import { addDialog, addEntries, changeDevice, remove, removeRoom, walk } from "./devices.js";
 import { NO_ROOM, byRoom, deviceName, deviceSelect, floorOf } from "./picker.js";
+import { FLOORS, LIMITS, WALLS } from "./house-plan.js";
 import { prefs, savePrefs } from "./prefs.js";
 import { dialog, el, newId, selectBox } from "./ui.js";
 
@@ -205,6 +206,9 @@ function roomsOf(devices) {
   }).sort((a, b) => a.level - b.level);
 }
 
+// What has no room stands in front of the house.
+const outdoors = (room) => room.key.startsWith(`${NO_ROOM}@`);
+
 // Every room, also an empty one and with the devices that are not shown, so that the house keeps its shape.
 function wholeHouse(shown) {
   const visible = new Set(shown);
@@ -214,7 +218,7 @@ function wholeHouse(shown) {
     rooms.push({ key: `${place.id}@${place.levelId}`, label: place.label || "bez nazwy", level: place.levelId, devices: [] });
   }
   const order = (room) => app.home.places.findIndex((p) => room.key.startsWith(`${p.id}@`)) >>> 0; // no room: last
-  return rooms.filter((room) => !room.key.startsWith(`${NO_ROOM}@`) || room.devices.some((d) => visible.has(d)))
+  return rooms.filter((room) => !outdoors(room) || room.devices.some((d) => visible.has(d)))
     .sort((a, b) => a.level - b.level || order(a) - order(b));
 }
 
@@ -231,8 +235,8 @@ function drawFloors(levels) {
 function drawHouse() {
   const devices = usedDevices(chosen());
   const everything = wholeHouse(devices);
-  drawFloors([...new Set(everything.map((room) => room.level))]);
-  const standing = everything.filter((room) => floor === null || room.level === floor);
+  drawFloors([...new Set(everything.filter((room) => !outdoors(room)).map((room) => room.level))]);
+  const standing = everything.filter((room) => floor === null || room.level === floor || outdoors(room));
   const rooms = standing.map((room) => ({ ...room, devices: room.devices.filter((d) => devices.includes(d)) }))
     .filter((room) => room.devices.length);
   const many = !nodes.floors.hidden && floor === null;
@@ -249,7 +253,7 @@ function drawHouse() {
         title: can ? "Kliknij, aby przełączyć od tej chwili" : null, onclick: () => touch(device),
       }, picture.node, el("span", {}, deviceName(device)), text);
     }))))
-    : [el("p", { class: "empty" }, "Nie ma tu jeszcze urządzeń. Dodasz je w widoku 3D przyciskiem „Urządź dom” albo w zakładce Urządzenia.")]));
+    : [el("p", { class: "empty" }, "Nie ma tu jeszcze urządzeń. Dodasz je w widoku 3D przyciskiem „Tryb urządzania” albo w zakładce Urządzenia.")]));
   nodes.house.prepend(el("div", { class: "sky-strip" }, nodes.body));
   buildModel(standing, new Set(devices));
   paint();
@@ -263,14 +267,15 @@ function buildModel(standing, visible) {
   if (!house) return;
   const rooms = standing.map((room) => ({
     ...room,
-    outside: room.key.startsWith(`${NO_ROOM}@`) && room.devices.every((d) => d.type === "watering"),
+    outside: outdoors(room),
     devices: room.devices.map((d) => ({ id: d.id, type: d.type, name: deviceName(d), touch: TOUCHABLE.includes(d.type), hidden: !visible.has(d) })),
   }));
   const { layout } = app.home.settings;
   const shape = JSON.stringify([rooms, layout]);
   if (shape === houseShape) return;
+  const still = arranging || !houseShape; // after hiding the walls as well; the very first view is set anyway
   houseShape = shape;
-  house.build(rooms, layout, arranging);
+  house.build(rooms, layout, still);
 }
 
 // ---- arranging the house. The layout is a part of the data of the home, so it is exported with it.
@@ -279,25 +284,121 @@ function saveLayout(layout) {
   // what is gone from the house leaves the layout as well
   const known = [...app.home.devices.map((d) => d.id), ...app.home.places.map((p) => p.id), NO_ROOM];
   const alive = (entries) => Object.fromEntries(Object.entries(entries || {}).filter(([key]) => known.includes(key.split(/[@/]/)[0])));
-  app.home.settings.layout = { rooms: alive(layout.rooms), items: alive(layout.items) };
+  const furniture = (layout.furniture || []).filter((piece) => known.includes(piece.room.split("@")[0]));
+  known.push(...furniture.map((piece) => piece.id));
+  app.home.settings.layout = { rooms: alive(layout.rooms), items: alive(layout.items), looks: alive(layout.looks), furniture };
   app.changed();
   drawHouse();
   nodes.undo.disabled = !earlier.length;
 }
 
-function arrangeHouse({ rooms = {}, items = {} }) {
+function arrangeHouse({ rooms = {}, items = {}, looks = {}, furniture }) {
   const layout = app.home.settings.layout || {};
   earlier.push(JSON.stringify(layout));
-  saveLayout({ rooms: { ...layout.rooms, ...rooms }, items: { ...layout.items, ...items } });
+  saveLayout({ rooms: { ...layout.rooms, ...rooms }, items: { ...layout.items, ...items },
+    looks: { ...layout.looks, ...looks }, furniture: furniture || layout.furniture });
+}
+
+// The room or the piece of furniture that was clicked, with everything that can be changed in it.
+function drawPicked(picked) {
+  const panel = nodes.picked;
+  panel.hidden = !picked;
+  if (!picked) return panel.replaceChildren();
+  nodes.catalogue.scrollTo(0, 0);
+  const { room, item } = picked;
+  const furniture = () => app.home.settings.layout?.furniture || [];
+  if (item?.device) return drawPickedDevice(app.home.devices.find((d) => d.id === item.key));
+  if (item) {
+    return panel.replaceChildren(el("h3", {}, FURNISHING.find(([kind]) => kind === item.kind)[1]), el("div", { class: "row" },
+      el("button", { class: "button", onclick: () => arrangeHouse({ furniture: furniture().map((f) => (
+        f.id === item.key ? { ...f, turn: ((f.turn || 0) + 1) % 4 } : f)) }) }, "Obróć"),
+      el("button", { class: "button", onclick: () => {
+        arrangeHouse({ furniture: furniture().filter((f) => f.id !== item.key) });
+        drawPicked(null);
+      } }, "Usuń mebel")));
+  }
+  const { key } = room;
+  const place = app.home.places.find((p) => p.id === key.split("@")[0]);
+  const change = (look, rooms = {}) => {
+    room.look = { ...room.look, ...look };
+    arrangeHouse({ rooms, looks: { [key]: room.look } });
+    drawPicked({ room });
+  };
+  const swatches = (name, title, options, standard) => [el("h4", {}, title), el("div", { class: "swatches", role: "group", "aria-label": title },
+    Object.entries(options).map(([value, [caption, color, texture]]) => el("button", {
+      class: `tint ${texture || ""}`, style: `background-color: ${color}`, title: caption, "aria-label": caption, "data-value": value,
+      "aria-pressed": String((room.look[name] || standard) === value), onclick: () => change({ [name]: value }) })))];
+  const size = (name, caption, least, most) => {
+    const step = (by, sign, title) => el("button", { class: "button", title, "aria-label": title,
+      disabled: room[name] + by < least || room[name] + by > most, onclick: () => {
+        const next = { width: room.width, depth: room.depth, [name]: room[name] + by };
+        const byHand = Boolean(app.home.settings.layout?.rooms?.[key]); // the automatic layout makes way by itself
+        const rooms = byHand ? house.resized(key, next.width, next.depth) : {};
+        Object.assign(room, next);
+        change({ [name]: next[name] }, rooms);
+      } }, sign);
+    return el("div", { class: "row measure", "data-measure": name }, el("span", {}, caption), step(-0.5, "−", `${caption}: mniej`),
+      el("b", {}, `${String(room[name]).replace(".", ",")} m`), step(0.5, "+", `${caption}: więcej`));
+  };
+  return panel.replaceChildren(el("h3", {}, room.label), size("width", "Szerokość", room.least, LIMITS.width),
+    size("depth", "Długość", LIMITS.shortest, LIMITS.depth), ...swatches("wall", "Ściany", WALLS, "cream"), ...swatches("floor", "Podłoga", FLOORS, "oak"),
+    place ? el("button", { class: "button wide-button", onclick: () => removeRoom(app, place, gone) }, "Usuń pomieszczenie") : null);
+}
+
+const gone = () => {
+  drawPicked(null);
+  saveLayout(app.home.settings.layout || {}); // without its place
+  simulate();
+};
+
+// A mistake made while arranging is put right here, without going to the list of devices.
+function drawPickedDevice(device) {
+  const spec = app.catalog.deviceTypes[device.type];
+  const change = (values) => {
+    changeDevice(app, device, values);
+    app.changed();
+    drawHouse();
+  };
+  const number = (key) => (spec[key] ? el("label", {}, spec[key], el("input", { type: "number", min: "0", value: String(device[key]),
+    onchange: (e) => {
+      const value = Number(e.target.value);
+      if (e.target.value !== "" && Number.isInteger(value) && value >= 0) change({ [key]: value });
+      else e.target.value = String(device[key]);
+    } })) : null);
+  nodes.picked.replaceChildren(...[el("h3", {}, spec.label), el("div", { class: "form" },
+    el("label", {}, "Etykieta", el("input", { type: "text", value: device.label, onchange: (e) => {
+      if (e.target.value.trim()) change({ label: e.target.value.trim() });
+      else e.target.value = device.label;
+    } })),
+    number("address"), number("number"),
+    el("label", {}, "Pomieszczenie", selectBox([["", "przed domem (bez pomieszczenia)"], ...app.home.places.map((p) => [p.id, p.label || "bez nazwy"])],
+      device.placeId || "", (placeId) => {
+        const layout = app.home.settings.layout || {};
+        const { [device.id]: _old, ...items } = layout.items || {}; // in the new room it finds its own place
+        changeDevice(app, device, { placeId, floor: undefined });
+        saveLayout({ ...layout, items });
+      }))),
+  el("button", { class: "button wide-button", onclick: () => remove(app, "devices", device, gone) }, "Usuń urządzenie")]);
+}
+
+function showWalls() {
+  house?.showWalls(!prefs.hiddenWalls);
+  nodes.walls.textContent = prefs.hiddenWalls ? "Pokaż ściany" : "Schowaj ściany";
+  houseShape = ""; // has to be built again
 }
 
 function resetLayout() {
   earlier.push(JSON.stringify(app.home.settings.layout || {}));
-  saveLayout({});
+  const { looks, furniture } = app.home.settings.layout || {}; // only the places change
+  saveLayout({ looks, furniture });
 }
 
 // Something from the catalogue was put down: ask what it is, then add it to the data.
-function placeNew({ type, room, level, x, z, rooms }) {
+function placeNew({ type, furniture, room, level, x, z, rooms }) {
+  if (furniture) {
+    const piece = { id: newId("f"), kind: furniture, room, turn: 0 };
+    return arrangeHouse({ furniture: [...(app.home.settings.layout?.furniture || []), piece], items: { [piece.id]: [x, z] } });
+  }
   if (!type) return nameRoom(level, (place) => arrangeHouse({ rooms: { ...rooms, [`${place.id}@${place.levelId}`]: [x, z] } }));
   const placeId = room ? room.split("@")[0] : NO_ROOM;
   const place = app.home.places.find((p) => p.id === placeId);
@@ -319,7 +420,7 @@ function nameRoom(level, done) {
     oninput: (e) => { draft[key] = e.target.value === "" ? NaN : Number(e.target.value); } }));
   dialog("Nowe pomieszczenie", el("div", { class: "form" },
     el("label", {}, "Nazwa", el("input", { type: "text", placeholder: "np. Kuchnia", oninput: (e) => { draft.label = e.target.value; } })),
-    el("p", { class: "hint" }, "Od nazwy zależą meble i podłoga. Oba ID są po prawej stronie konfiguratora."),
+    el("p", { class: "hint" }, "Oba ID są po prawej stronie konfiguratora."),
     number("levelId", "ID piętra"), number("roomId", "ID pokoju"), error), [
     { label: "Anuluj", run: () => true },
     { label: "Dodaj pomieszczenie", primary: true, run: () => {
@@ -336,12 +437,15 @@ function nameRoom(level, done) {
   ]);
 }
 
+const FURNISHING = [["sofa", "Sofa", "🛋️"], ["table", "Stolik", "🟫"], ["dining", "Stół z krzesłami", "🍽️"], ["counter", "Blat kuchenny", "🍳"],
+  ["bed", "Łóżko", "🛏️"], ["desk", "Biurko", "🖥️"], ["tub", "Wanna", "🛁"], ["basin", "Umywalka", "🚰"], ["plant", "Roślina", "🌿"]];
 const CATALOGUE = [
   ["Dom", "logic", [[null, "Pomieszczenie", "🚪"]]],
   ["Światła i wyjścia", "action", [["output", "Lampa (wyjście)", "💡"], ["dimmer", "Ściemniacz", "🔆"], ["rgb", "Taśma RGB", "🌈"]]],
   ["Okna", "action", [["roller", "Roleta", "🪟"]]],
   ["Klimat", "action", [["heating", "Ogrzewanie", "♨️"], ["climate", "Klimakonwektor", "❄️"], ["recuperator", "Rekuperator", "🌀"]]],
   ["Inne", "condition", [["input", "Przycisk (wejście)", "🔘"], ["watering", "Podlewanie", "💧"]]],
+  ["Meble, tylko dla wyglądu", "logic", FURNISHING],
 ];
 
 // Click a thing and then a place in the house, or drag it there with the mouse.
@@ -350,7 +454,7 @@ function catalogue() {
   const take = (type, node) => {
     const same = node.classList.contains("on");
     release();
-    house?.arm(same ? null : type ? { type } : { room: true });
+    house?.arm(same ? null : !type ? { room: true } : FURNISHING.some(([kind]) => kind === type) ? { furniture: type } : { type });
     if (!same) node.classList.add("on");
   };
   nodes.release = release;
@@ -390,7 +494,7 @@ function arrangeMode(on) {
   nodes.release?.();
   nodes.stage.parentElement.classList.toggle("arranging", on);
   nodes.catalogue.hidden = nodes.tools.hidden = !on;
-  nodes.arrange.textContent = on ? "✓ Gotowe" : "🛠 Urządź dom";
+  nodes.arrange.textContent = on ? "✓ Gotowe" : "🛠 Tryb urządzania";
   nodes.arrange.classList.toggle("primary", on);
   nodes.undo.disabled = !earlier.length;
   drawHouse();
@@ -402,7 +506,7 @@ async function chooseView() {
   nodes.model.hidden = !wanted;
   nodes.house.hidden = wanted;
   nodes.view.textContent = wanted ? "Widok prosty" : "Widok 3D";
-  nodes.arrange.hidden = nodes.centre.hidden = !wanted;
+  nodes.arrange.hidden = nodes.centre.hidden = nodes.walls.hidden = !wanted;
   if (!wanted) {
     if (arranging) arrangeMode(false);
     house?.dispose();
@@ -415,12 +519,14 @@ async function chooseView() {
     if (mine !== nodes || !nodes.model.isConnected || !wants3d()) return;
     house?.dispose();
     houseShape = "";
-    house = createHouse(nodes.model, { 
+    house = createHouse(nodes.model, {
       onTouch: (id) => touch(app.home.devices.find((d) => d.id === id)),
       onArrange: arrangeHouse,
+      onSelect: drawPicked,
       onPlace: (thing) => { nodes.release(); placeNew(thing); },
     });
-    if (new URLSearchParams(location.search).has("stats")) window.houseStats = house.stats; // for measuring
+    if (new URLSearchParams(location.search).has("stats")) Object.assign(window, { houseStats: house.stats, houseSpot: house.locate }); // for measuring and tests
+    showWalls();
     drawHouse();
   } catch (error) {
     if (mine !== nodes) return;
@@ -428,7 +534,7 @@ async function chooseView() {
     house = null;
     nodes.model.hidden = true;
     nodes.house.hidden = false;
-    nodes.view.hidden = nodes.arrange.hidden = nodes.centre.hidden = true;
+    nodes.view.hidden = nodes.arrange.hidden = nodes.centre.hidden = nodes.walls.hidden = true;
     nodes.viewNote.hidden = false;
   }
 }
@@ -705,10 +811,21 @@ export function renderSimulation(root, application) {
       savePrefs();
       chooseView().then(drawHouse);
     } }),
-    arrange: el("button", { class: "button keep", onclick: () => arrangeMode(!arranging) }, "🛠 Urządź dom"),
+    arrange: el("button", { class: "button keep", onclick: () => arrangeMode(!arranging) }, "🛠 Tryb urządzania"),
+    walls: el("button", { class: "button keep", onclick: () => {
+      prefs.hiddenWalls = !prefs.hiddenWalls;
+      savePrefs();
+      showWalls();
+      drawHouse();
+    } }, prefs.hiddenWalls ? "Pokaż ściany" : "Schowaj ściany"),
+    picked: el("section", { class: "picked", hidden: true }),
     centre: el("button", { class: "button keep", onclick: () => house?.reset() }, "Wyśrodkuj"),
     catalogue: el("aside", { class: "sim-catalogue", hidden: true }),
-    undo: el("button", { class: "button", onclick: () => { if (earlier.length) saveLayout(JSON.parse(earlier.pop())); } }, "Cofnij ruch"),
+    undo: el("button", { class: "button", onclick: () => {
+      if (!earlier.length) return;
+      house?.edit(true); // nothing is picked: its panel would show what is no longer true
+      saveLayout(JSON.parse(earlier.pop()));
+    } }, "Cofnij ruch"),
     tools: el("div", { class: "sim-tools", hidden: true }),
     viewNote: el("small", { hidden: true }, "Ta przeglądarka nie pokaże 3D"),
     log: el("ol", { class: "timeline" }), clock: el("output", { class: "sim-clock" }),
@@ -721,9 +838,9 @@ export function renderSimulation(root, application) {
   const period = (key) => input("datetime-local", settings[key], (v) => { settings[key] = v; });
   arranging = false;
   earlier = [];
-  nodes.catalogue.append(...catalogue());
+  nodes.catalogue.append(nodes.picked, ...catalogue());
   nodes.tools.append(nodes.undo, el("button", { class: "button", onclick: () => resetLayout() }, "Układ automatyczny"),
-    el("small", {}, "Przeciągaj pokoje, urządzenia i meble. Nową rzecz wybierz z katalogu i wskaż jej miejsce."));
+    el("small", {}, "Kliknij pokój, urządzenie lub mebel, aby je zmienić albo usunąć. Przeciągnij, aby przesunąć. Nowe rzeczy bierz z katalogu."));
   root.classList.remove("arranging");
   root.replaceChildren(
     nodes.catalogue,
@@ -738,7 +855,7 @@ export function renderSimulation(root, application) {
       el("label", { class: "check" }, el("input", { type: "checkbox", checked: settings.onlyUsed,
         onchange: (e) => { settings.onlyUsed = e.target.checked; drawHouse(); } }), "tylko urządzenia ze skryptów"),
       el("p", { class: "hint" }, "Kliknij urządzenie w domu, aby je przełączyć od wybranej chwili, np. wcisnąć przycisk. Model obracasz myszą "
-        + "(na telefonie dwoma palcami), a kółkiem przybliżasz. "
+        + "(na telefonie dwoma palcami), kółkiem przybliżasz, a prawym przyciskiem, strzałkami albo WASD przesuwasz widok. Dwuklik w pokój go przybliża. "
         + "Polecenia dla grup ruszają tu wszystkie światła albo rolety w podanych pokojach, bo studio nie zna grup urządzeń.")),
     nodes.stage = el("div", { class: "sim-stage" },
       el("div", { class: "sim-player" }, nodes.play,
@@ -756,7 +873,7 @@ export function renderSimulation(root, application) {
         nodes.clock, el("div", { class: "sim-slider" }, nodes.slider, nodes.marks),
         selectBox(SPEEDS, settings.speed, (speed) => { settings.speed = speed; }),
         el("label", { class: "check" }, el("input", { type: "checkbox", checked: settings.skip,
-          onchange: (e) => { settings.skip = e.target.checked; } }), "przyspieszaj, gdy nic się nie dzieje"), nodes.arrange, nodes.view, nodes.centre, nodes.viewNote),
+          onchange: (e) => { settings.skip = e.target.checked; } }), "przyspieszaj, gdy nic się nie dzieje"), nodes.arrange, nodes.walls, nodes.view, nodes.centre, nodes.viewNote),
       nodes.message, nodes.touches, nodes.tools, nodes.floors, nodes.model, nodes.house),
     el("aside", { class: "sim-log" }, el("div", { class: "sim-log-head" }, el("h3", {}, "Co się dzieje"), nodes.count), nodes.log));
   house = null;

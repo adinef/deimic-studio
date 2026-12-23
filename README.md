@@ -20,10 +20,13 @@ Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1
    który obracasz myszą lub dwoma palcami. Pokoje jednego piętra stoją obok siebie w kolejności z listy
    pomieszczeń, a przy kilku piętrach nad domem jest ich przełącznik. Urządzenie jest na piętrze swojego pomieszczenia,
    chyba że w „Urządzeniach” wpiszesz mu inne. „Widok prosty” pokazuje dom płasko, także gdy przeglądarka nie obsługuje WebGL.
-   **Urządź dom** zamienia ustawienia na katalog. Pomieszczenie, lampę, roletę czy ogrzewanie przeciągasz do domu
-   (albo klikasz i wskazujesz miejsce), a studio pyta o etykietę, adres i numer. Rzecz trafia też do „Urządzeń”.
-   Pokoje przesuwasz za podłogę lub podpis, urządzenia i meble w obrębie pokoju; „Cofnij ruch” i „Układ automatyczny” to
-   odwracają. Meble i podłoga zależą od nazwy pokoju. Układ zapisuje się z danymi domu, więc jest też w eksporcie.
+   Widok przesuwasz prawym przyciskiem myszy, strzałkami, WASD albo przyciskami na mapie. Dwuklik w pokój go przybliża,
+   a „Schowaj ściany” odsłania wnętrza. Urządzenia bez pomieszczenia stoją na trawie przed domem.
+   **Tryb urządzania** zamienia ustawienia na katalog. Pomieszczenie, urządzenie albo mebel przeciągasz na mapę
+   (albo klikasz i wskazujesz miejsce); przy urządzeniu studio pyta o etykietę, adres i numer.
+   Kliknięty pokój ma do wyboru szerokość, długość oraz kolor ścian i podłogi. Kliknięte urządzenie możesz poprawić, przenieść
+   do innego pokoju lub usunąć, o ile nie używa go żaden skrypt. Meble są tylko dla wyglądu. „Cofnij ruch” i „Układ automatyczny”
+   odwracają przesunięcia. Układ zapisuje się z danymi domu, więc jest też w eksporcie.
 4. **Kopiuj** jeden z wariantów (z etykietami, bez, zminifikowany) i wklej do konfiguratora.
    Wariant dłuższy niż 4095 znaków ma zablokowane kopiowanie. Najpierw użyj tam testu skryptu.
    „Komentarze” nad wariantami ustalają, co jest w wersji z etykietami: **pełne opisy** (nad każdym

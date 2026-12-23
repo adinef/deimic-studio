@@ -531,3 +531,27 @@ main.simulation { display: grid; grid-template-rows: minmax(0, 1fr); grid-templa
   .sim-catalogue .stock { width: auto; margin: 0; white-space: nowrap; }
 }
 .arranging .room-label { pointer-events: auto; cursor: grab; touch-action: none; }
+
+.picked { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.picked h3 { margin: 0 0 8px; }
+.picked .row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.wide-button { width: 100%; margin-top: 10px; }
+.measure span { flex: 1; }
+.measure b { min-width: 48px; text-align: center; }
+.sim-catalogue .picked h4 { margin: 8px 0 5px; color: inherit; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.tint { width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.tint[aria-pressed="true"] { outline: 3px solid var(--anthracite); outline-offset: 1px; }
+.tint.wood { background-image: repeating-linear-gradient(0deg, #0003 0 1px, transparent 1px 8px); }
+.tint.ceramic { background-image: linear-gradient(#0003 1px, transparent 1px), linear-gradient(90deg, #0003 1px, transparent 1px); background-size: 11px 11px; }
+
+/* moving the view */
+.house-pad { position: absolute; right: 10px; bottom: 10px; display: grid; grid-template: "in up out" 34px "left down right" 34px / 34px 34px 34px; gap: 3px; opacity: .8; }
+.house-pad:hover { opacity: 1; }
+.house-pad button { border: 0; border-radius: 4px; background: var(--anthracite); color: #fff; font-size: 14px; cursor: pointer; touch-action: none; user-select: none; }
+.house-pad .in { grid-area: in; } .house-pad .out { grid-area: out; } .house-pad .up { grid-area: up; }
+.house-pad .left { grid-area: left; } .house-pad .down { grid-area: down; } .house-pad .right { grid-area: right; }
+@media (max-width: 1000px) {
+  .sim-catalogue { align-items: flex-start; max-height: 45dvh; }
+  .sim-catalogue .picked { flex: none; width: min(300px, 80vw); margin: 0; padding: 0 12px 0 0; border: 0; border-right: 1px solid var(--line); }
+}
