@@ -365,6 +365,46 @@ document.getElementById("out").textContent = JSON.stringify(out);
 </script>
 """
 
+ROOMS_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
+  await until(() => one(".code .line"));
+  const options = (select) => [...select.options].map((o) => o.textContent);
+  const press = (text) => one(".mode-bar button", text).click();
+  one(".tab", "Urządzenia").click();
+  press("Edytuj");
+  one(".card button", "Dodaj pomieszczenie").click();
+  const name = all('input[placeholder="np. Salon"]').at(-1);
+  type(name, "Spiżarnia");
+  out.kept = name.isConnected; // the field being typed in stays
+  const rooms = () => all("tr[data-device=d0] select").at(-1);
+  out.lists = [rooms(), one(".filters select")].map((select) => options(select).includes("Spiżarnia"));
+  pick(rooms(), "Spiżarnia");
+  out.group = Boolean(one("tr.group", "Spiżarnia (1)"));
+  one(".card-head button", "Dodaj urządzenie").click();
+  type(one(".dialog input"), "Półka");
+  pick(one(".dialog select"), "Spiżarnia");
+  one(".dialog .primary").click();
+  out.both = Boolean(one("tr.group", "Spiżarnia (2)"));
+
+  // meanwhile a device is added in a script; saving the list must not delete it
+  one(".tab", "Skrypty").click();
+  one(".stock", "Włącz").click();
+  pick(await until(() => one(".module.selected select")), "+ Dodaj urządzenie…");
+  type(one(".dialog input"), "Lampa ze skryptu");
+  one(".dialog .primary").click();
+  one(".tab", "Urządzenia").click();
+  press("Zapisz zmiany");
+  out.summary = one(".dialog").textContent.includes("usunięte");
+  one(".dialog .primary").click();
+  const now = await until(() => saved().places.some((p) => p.label === "Spiżarnia") && saved());
+  const room = now.places.find((p) => p.label === "Spiżarnia").id;
+  out.saved = [now.devices.filter((d) => d.placeId === room).map((d) => d.label),
+    now.devices.some((d) => d.label === "Lampa ze skryptu")];
+  out.banner = one("#banner").textContent;
+} catch (e) { out.crash = String(e.stack); }
+document.getElementById("out").textContent = JSON.stringify(out);
+</script>
+"""
+
 MODEL_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
   await until(() => one(".code .line"));
   const day = saved();
@@ -502,6 +542,12 @@ class BrowserStoreTests(HostedTestCase):
         for part in ("Odtworzono 5 kafelków.", "Dodano: Kinkiet.", "linia 5"):
             self.assertIn(part, out["note"])
         self.assertEqual((out["undone"], out["listed"], out["banner"]), (True, [True] * 3, ""))
+
+    def test_new_room_is_visible_to_devices_at_once(self):
+        out = self.run_page(ROOMS_TEST)
+        self.assertEqual((out["kept"], out["lists"], out["group"], out["both"]), (True, [True, True], True, True))
+        self.assertEqual(out["saved"], [["Urządzenie 0", "Półka"], True])
+        self.assertEqual((out["summary"], out["banner"]), (False, ""))
 
     def test_model_of_the_house(self):
         out = self.run_page(MODEL_TEST, "--use-angle=swiftshader", "--enable-unsafe-swiftshader")

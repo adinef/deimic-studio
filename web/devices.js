@@ -38,11 +38,11 @@ function remove(app, section, entry, after) {
   });
 }
 
-const textInput = (app, entry, key, placeholder) => el("input", {
+const textInput = (app, entry, key, placeholder, after = () => {}) => el("input", {
   type: "text",
   value: entry[key] ?? "",
   placeholder,
-  oninput: (event) => { entry[key] = event.target.value; app.changed(); },
+  oninput: (event) => { entry[key] = event.target.value; app.changed(); after(); },
 });
 
 const numberInput = (app, entry, key, max = 1000000) => el("input", {
@@ -120,6 +120,7 @@ function deviceRow(app, device) {
 const filter = { text: "", room: "", type: "" };
 const ticked = new Set(); // ids of devices marked for a bulk move
 let redrawBulk = () => {};
+let redrawDevices = () => {}; // the list of devices shows names of rooms
 
 const roomOptions = (app) => [["", "bez pomieszczenia"], ...app.home.places.map((p) => [p.id, p.label || "bez nazwy"])];
 
@@ -243,7 +244,7 @@ export function addDialog(app, { types = Object.keys(app.catalog.deviceTypes), d
           delete device.travelUp;
           delete device.travelDown;
         }
-        app.home.devices.push(device);
+        addEntries(app, { devices: [device] });
         app.changed();
         return done(device) ?? true;
       },
@@ -324,7 +325,7 @@ function placesPanel(app) {
     el("h2", {}, "Pomieszczenia"),
     el("p", { class: "hint" }, "ID piętra i pokoju są widoczne po prawej stronie konfiguratora. Potrzebne tylko dla grup i temperatury pokoju."),
     app.home.places.map((place) => el("div", { class: "row" },
-      textInput(app, place, "label", "np. Salon"),
+      textInput(app, place, "label", "np. Salon", () => redrawDevices()),
       el("small", {}, "piętro"), numberInput(app, place, "levelId", 31),
       el("small", {}, "pokój"), numberInput(app, place, "roomId", 31),
       removeButton(() => removeRoom(app, place)))),
@@ -376,6 +377,14 @@ function variablesPanel(app) {
 const SECTIONS = [["devices", "Urządzenia"], ["places", "Pomieszczenia"], ["variables", "Zmienne"]];
 
 let editor = null; // the edited copy; null means read-only
+
+// Adds to the data. When the list is being edited, its copy gets the same, or saving it would delete them.
+export function addEntries(app, added) {
+  for (const [section, entries] of Object.entries(added)) {
+    app.home[section].push(...entries);
+    if (editor && app !== editor) editor.home[section].push(...structuredClone(entries));
+  }
+}
 
 const signature = (entry) => JSON.stringify(Object.keys(entry).sort().map((key) => [key, entry[key]]));
 const nameOf = (entry) => entry.label || "bez nazwy";
@@ -504,6 +513,8 @@ function readOnly(app) {
 }
 
 function editable(app) {
+  const list = el("div", {}, deviceTable(app));
+  redrawDevices = () => list.replaceChildren(deviceTable(app));
   return [
     el("div", { class: "columns" }, placesPanel(app), variablesPanel(app)),
     el("section", { class: "card wide" },
@@ -513,7 +524,7 @@ function editable(app) {
           "Wklej z konfiguratora"),
         el("button", { class: "button", onclick: () => addDialog(app) },
           "Dodaj urządzenie")),
-      deviceTable(app)),
+      list),
   ];
 }
 

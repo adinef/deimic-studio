@@ -2,7 +2,7 @@
 import * as api from "./api.js";
 import { allSpecs, blockDialog } from "./blocks.js";
 import { createCodePanel } from "./codepanel.js";
-import { addDialog, nextSlot, walk } from "./devices.js";
+import { addDialog, addEntries, nextSlot, walk } from "./devices.js";
 import { deviceName, deviceSelect, pickDevices } from "./picker.js";
 import { prefs, resizer, savePrefs } from "./prefs.js";
 import { confirmDialog, dialog, el, newId, selectBox } from "./ui.js";
@@ -618,9 +618,7 @@ function applyCode(read) {
   const fresh = [...devices, ...variables, ...places];
   const put = () => {
     remember();
-    app.home.devices.push(...devices);
-    app.home.variables.push(...variables);
-    app.home.places.push(...places);
+    addEntries(app, read.added);
     current.tiles = read.tiles;
     selected = null;
     const count = [];
