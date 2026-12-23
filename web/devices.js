@@ -71,6 +71,20 @@ const travelInput = (app, entry, key) => el("input", {
   },
 });
 
+const FLOOR_HINT = "Zostaw puste, żeby urządzenie było na piętrze swojego pomieszczenia. Piętro ustawia widok w symulacji.";
+
+const floorInput = (app, device) => el("input", {
+  type: "number", min: "0", max: "31", value: String(device.floor ?? ""), placeholder: "z pokoju", title: FLOOR_HINT,
+  "aria-label": "Piętro",
+  onchange: (event) => {
+    const floor = Math.trunc(Number(event.target.value));
+    if (event.target.value === "" || !Number.isFinite(floor)) delete device.floor;
+    else device.floor = Math.min(31, Math.max(0, floor));
+    event.target.value = String(device.floor ?? "");
+    app.changed();
+  },
+});
+
 const removeButton = (action) => el("button", { class: "button quiet", onclick: action }, "Usuń");
 
 function deviceRow(app, device) {
@@ -112,6 +126,7 @@ function deviceRow(app, device) {
       app.changed();
       app.render();
     })),
+    el("td", { class: "narrow" }, el("small", {}, "Piętro"), floorInput(app, device)),
     el("td", {}, removeButton(() => remove(app, "devices", device))));
 }
 
@@ -178,7 +193,7 @@ function deviceList(app, columns, row, empty) {
   return node;
 }
 
-const deviceTable = (app) => deviceList(app, 8, (device) => deviceRow(app, device),
+const deviceTable = (app) => deviceList(app, 9, (device) => deviceRow(app, device),
   "Nie ma jeszcze urządzeń. Kliknij w konfiguratorze kilka urządzeń i wklej tutaj powstały kod.");
 
 const problemList = (messages) => messages.map((m) => el("p", { class: "problem" }, m));
@@ -205,6 +220,8 @@ export function addDialog(app, { types = Object.keys(app.catalog.deviceTypes), d
     fields.replaceChildren(...[
       text("label", "Etykieta", "np. Lampa w salonie"),
       el("label", {}, "Pomieszczenie", selectBox(roomOptions(app), draft.placeId, (v) => { draft.placeId = v; })),
+      el("label", { title: FLOOR_HINT }, "Piętro (nieobowiązkowo, domyślnie z pomieszczenia)",
+        floorInput({ changed() {} }, draft)),
       el("label", {}, "Typ", selectBox(types.map((type) => [type, app.catalog.deviceTypes[type].label]),
         draft.type, (type) => { draft.type = type; draw(); })),
       spec.address ? number("address", spec.address) : null,
@@ -323,7 +340,7 @@ function removeRoom(app, place) {
 function placesPanel(app) {
   return el("section", { class: "card" },
     el("h2", {}, "Pomieszczenia"),
-    el("p", { class: "hint" }, "ID piętra i pokoju są widoczne po prawej stronie konfiguratora. Potrzebne tylko dla grup i temperatury pokoju."),
+    el("p", { class: "hint" }, "ID piętra i pokoju są widoczne po prawej stronie konfiguratora. Potrzebne dla grup, temperatury pokoju i pięter w symulacji."),
     app.home.places.map((place) => el("div", { class: "row" },
       textInput(app, place, "label", "np. Salon", () => redrawDevices()),
       el("small", {}, "piętro"), numberInput(app, place, "levelId", 31),
@@ -496,7 +513,8 @@ function readOnly(app) {
       .filter(([key]) => spec[key]).map(([key, value]) => `${spec[key].toLowerCase()} ${value}`).join(", ");
     const travel = device.type === "roller" && device.travelUp && device.travelDown
       ? `góra ${device.travelUp} s, dół ${device.travelDown} s` : "";
-    return cells(nameOf(device), spec.label, where, device.zone || travel);
+    return cells(nameOf(device), spec.label, where, device.zone || travel,
+      device.floor === undefined ? "" : `piętro ${device.floor}`);
   };
 
   return [
@@ -508,7 +526,7 @@ function readOnly(app) {
         ? table(variables.map((v) => cells(nameOf(v), `numer ${v.slot}`, v.persistent ? "trwała" : "do restartu")))
         : el("p", { class: "empty" }, "Brak."))),
     el("section", { class: "card wide" }, el("h2", {}, "Urządzenia"),
-      deviceList(app, 4, deviceCells, "Brak. Kliknij „Edytuj”, żeby dodać.")),
+      deviceList(app, 5, deviceCells, "Brak. Kliknij „Edytuj”, żeby dodać.")),
   ];
 }
 

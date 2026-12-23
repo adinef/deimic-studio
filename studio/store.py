@@ -28,7 +28,8 @@ TABLES = {
     "places": ("places", {"id": "id", "label": "label", "levelId": "level_id", "roomId": "room_id"}),
     "devices": ("devices", {"id": "id", "label": "label", "type": "type", "address": "address",
                             "number": "number", "placeId": "place_id", "registerType": "register_type",
-                            "zone": "zone", "travelUp": "travel_up", "travelDown": "travel_down"}),
+                            "zone": "zone", "travelUp": "travel_up", "travelDown": "travel_down",
+                            "floor": "floor"}),
     "variables": ("variables", {"id": "id", "label": "label", "slot": "slot", "persistent": "persistent"}),
     "scripts": ("scripts", {"id": "id", "name": "name", "runNote": "run_note", "tiles": "tiles"}),
     "customTiles": ("custom_tiles", {"id": "id", "name": "name", "category": "category", "code": "code",
@@ -43,7 +44,8 @@ CREATE TABLE IF NOT EXISTS places (
     position INTEGER, id TEXT PRIMARY KEY, label TEXT, level_id INTEGER, room_id INTEGER);
 CREATE TABLE IF NOT EXISTS devices (
     position INTEGER, id TEXT PRIMARY KEY, label TEXT, type TEXT, address INTEGER, number INTEGER,
-    place_id TEXT, register_type INTEGER, zone TEXT, travel_up REAL, travel_down REAL);
+    place_id TEXT, register_type INTEGER, zone TEXT, travel_up REAL, travel_down REAL,
+    floor INTEGER);
 CREATE TABLE IF NOT EXISTS variables (
     position INTEGER, id TEXT PRIMARY KEY, label TEXT, slot INTEGER, persistent INTEGER);
 CREATE TABLE IF NOT EXISTS scripts (
@@ -108,6 +110,9 @@ def check_shape(home):
             if seconds is not None and (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
                                         or not 1 <= seconds <= 600):
                 raise StoreError(f"Czas przejazdu musi być od 1 do 600 s: {device['label']}")
+        floor = device.get("floor")  # only when other than the floor of its room
+        if floor is not None and not (_whole(floor) and floor <= 31):
+            raise StoreError(f"Piętro musi być od 0 do 31: {device['label']}")
     for place in home["places"]:
         if not all(_whole(place[key]) and place[key] <= 31 for key in ("levelId", "roomId")):
             raise StoreError(f"ID piętra i pokoju muszą być od 0 do 31: {place['label']}")

@@ -2,7 +2,7 @@
 import * as api from "./api.js";
 import { allSpecs } from "./blocks.js";
 import { walk } from "./devices.js";
-import { byRoom, deviceName, deviceSelect } from "./picker.js";
+import { byRoom, deviceName, deviceSelect, floorOf } from "./picker.js";
 import { prefs, savePrefs } from "./prefs.js";
 import { el, selectBox } from "./ui.js";
 
@@ -43,6 +43,7 @@ let round = 0;
 let nodes = {};
 let house = null; // the 3D model, null while it loads or when the simple view is on
 let houseShape = "";
+let floor = null; // the one that is shown, null for all
 let calmSince = 0; // when playing: the moment since which nothing has been happening
 let tiles = []; // [{ device, paint, describe }]
 
@@ -190,11 +191,36 @@ function touch(device) {
   simulate();
 }
 
+// [{ label, level, devices }]: a room whose devices are on two floors appears on both.
+// Devices without any floor are on the lowest one.
+function roomsOf(devices) {
+  const known = devices.map((d) => floorOf(app.home, d)).filter((level) => level !== null);
+  const lowest = known.length ? Math.min(...known) : 0;
+  return byRoom(app.home, devices).flatMap((room) => {
+    const level = (d) => floorOf(app.home, d) ?? lowest;
+    return [...new Set(room.devices.map(level))].map((own) => ({
+      label: room.label, level: own, devices: room.devices.filter((d) => level(d) === own) }));
+  }).sort((a, b) => a.level - b.level);
+}
+
+function drawFloors(levels) {
+  if (!levels.includes(floor)) floor = null;
+  nodes.floors.hidden = levels.length < 2;
+  nodes.floors.replaceChildren(...[[null, "Wszystkie piętra"], ...levels.map((level) => [level, `Piętro ${level}`])]
+    .map(([level, label]) => el("button", {
+      class: `chip${level === floor ? " on" : ""}`, "aria-pressed": String(level === floor),
+      onclick: () => { floor = level; drawHouse(); },
+    }, label)));
+}
+
 function drawHouse() {
-  const devices = usedDevices(chosen());
+  const everything = roomsOf(usedDevices(chosen()));
+  drawFloors([...new Set(everything.map((room) => room.level))]);
+  const rooms = everything.filter((room) => floor === null || room.level === floor);
+  const many = !nodes.floors.hidden && floor === null;
   tiles = [];
-  nodes.house.replaceChildren(...(devices.length ? byRoom(app.home, devices).map((room) => el("section", { class: "room" },
-    el("h3", {}, room.label), el("div", { class: "room-devices" }, room.devices.map((device) => {
+  nodes.house.replaceChildren(...(rooms.length ? rooms.map((room) => el("section", { class: "room" },
+    el("h3", {}, room.label, many ? el("small", {}, ` piętro ${room.level}`) : null), el("div", { class: "room-devices" }, room.devices.map((device) => {
       const picture = PICTURES[device.type]();
       const text = el("small", {});
       const describe = () => picture.paint(look(device, position), device);
@@ -207,7 +233,7 @@ function drawHouse() {
     }))))
     : [el("p", { class: "empty" }, "Zaznacz w ustawieniach skrypt, który steruje jakimś urządzeniem.")]));
   nodes.house.prepend(el("div", { class: "sky-strip" }, nodes.body));
-  buildModel(devices);
+  buildModel(rooms);
   paint();
 }
 
@@ -215,10 +241,10 @@ function drawHouse() {
 
 const wants3d = () => prefs.simpleHouse !== true;
 
-function buildModel(devices) {
+function buildModel(shown) {
   if (!house) return;
-  const rooms = byRoom(app.home, devices).map((room) => ({
-    label: room.label, level: app.home.places.find((p) => p.id === room.id)?.levelId ?? 0,
+  const rooms = shown.map((room) => ({
+    ...room,
     devices: room.devices.map((d) => ({ id: d.id, type: d.type, name: deviceName(d), touch: TOUCHABLE.includes(d.type) })),
   }));
   const shape = JSON.stringify(rooms);
@@ -520,7 +546,8 @@ export function renderSimulation(root, application) {
   const known = new Set(app.home.devices.map((d) => d.id));
   touches = touches.filter((t) => known.has(t.device));
   nodes = {
-    house: el("div", { class: "house" }), model: el("div", { class: "model" }), body: el("span", { class: "heaven" }),
+    house: el("div", { class: "house" }), model: el("div", { class: "model" }),
+    floors: el("div", { class: "chips floors", role: "group", "aria-label": "Piętra" }), body: el("span", { class: "heaven" }),
     view: el("button", { class: "button", onclick: () => {
       prefs.simpleHouse = wants3d();
       savePrefs();
@@ -566,7 +593,7 @@ export function renderSimulation(root, application) {
         selectBox(SPEEDS, settings.speed, (speed) => { settings.speed = speed; }),
         el("label", { class: "check" }, el("input", { type: "checkbox", checked: settings.skip,
           onchange: (e) => { settings.skip = e.target.checked; } }), "przyspieszaj, gdy nic się nie dzieje"), nodes.view, nodes.viewNote),
-      nodes.message, nodes.touches, nodes.model, nodes.house),
+      nodes.message, nodes.touches, nodes.floors, nodes.model, nodes.house),
     el("aside", { class: "sim-log" }, el("div", { class: "sim-log-head" }, el("h3", {}, "Co się dzieje"), nodes.count), nodes.log));
   house = null;
   chooseView();

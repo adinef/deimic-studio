@@ -1,11 +1,12 @@
-// The house as a small model on an island: rooms stand in rows, each row higher than the one in front
-// of it, so no wall hides anything. Behind it the sun and the moon go round. Knows nothing about scripts.
+// The house as a small model on an island. Rooms of one floor stand side by side on the same level; when there
+// are too many for one row, the next row is behind a corridor. A higher floor is a step up at the back. Behind it the sun and the moon go round. Knows nothing about scripts.
 import * as THREE from "./three.module.min.js";
 import { OrbitControls } from "./three.orbit.js";
 
 const DEPTH = 4.6; // of a room
 const WALL = 2.6;
-const STEP = 2.1; // how much higher every next row stands
+const STEP = 2.1; // how much higher every next floor stands
+const CORRIDOR = 2; // between two rows of one floor, so that walls do not hide what is behind them
 const WINDOW = { width: 1.2, bottom: 0.85, height: 1.35 };
 const LIGHTS = 8; // real lights at once; the other lamps only glow
 const NEEDS = { roller: 1.9, lamp: 1.5, unit: 1.4 }; // metres of a wall
@@ -465,24 +466,38 @@ export function createHouse(host, { onTouch }) {
     }
     const total = inside.reduce((sum, room) => sum + room.width, 0);
     const aspect = Math.max(0.6, Math.min(2.2, camera.aspect));
-    const wanted = Math.max(...inside.map((room) => room.width), Math.sqrt(total * DEPTH * aspect * 1.3), 4);
+    const longest = Math.max(22 * aspect, ...inside.map((room) => room.width), Math.sqrt(total * DEPTH * aspect * 1.3));
     const rows = []; // the lowest floor first, it stands in front
-    for (const room of [...inside].sort((a, b) => a.level - b.level)) {
-      const last = rows.at(-1);
-      if (last && last.level === room.level && last.width + room.width <= wanted * 1.05) {
-        last.rooms.push(room);
-        last.width += room.width;
-      } else rows.push({ level: room.level, width: room.width, rooms: [room] });
+    for (const level of [...new Set(inside.map((room) => room.level))].sort((a, b) => a - b)) {
+      const rooms = inside.filter((room) => room.level === level);
+      const sum = rooms.reduce((all, room) => all + room.width, 0);
+      const share = sum / Math.ceil(sum / longest); // rows of a similar length
+      let row = null;
+      for (const room of rooms) {
+        if (!row || row.width + room.width / 2 > share * 1.05) {
+          row = { level, width: 0, rooms: [], behind: Boolean(row) };
+          rows.push(row);
+        }
+        row.rooms.push(room);
+        row.width += room.width;
+      }
     }
     const width = Math.max(4, ...rows.map((row) => row.width), garden.length * 2.6);
     const front = garden.length ? 3 : 0;
-    const depth = Math.max(1, rows.length) * DEPTH + front;
-    size = { width, depth, height: Math.max(0, rows.length - 1) * STEP + WALL };
+    const steps = new Set(rows.map((row) => row.level)).size;
+    const depth = Math.max(1, rows.length) * DEPTH + rows.filter((row) => row.behind).length * CORRIDOR + front;
+    size = { width, depth, height: Math.max(0, steps - 1) * STEP + WALL, steep: rows.some((row) => row.behind) };
+    let step = -1;
+    let edge = depth / 2 - front; // where the next row starts
 
-    rows.forEach((row, index) => {
-      const floor = index * STEP + 0.12;
-      const z = depth / 2 - front - (index + 0.5) * DEPTH;
-      if (index) put(model, box(width + 0.1, index * STEP, DEPTH), matte.base, 0, (index * STEP) / 2 - 0.02, z);
+    for (const row of rows) {
+      if (!row.behind) step += 1;
+      const floor = step * STEP + 0.12;
+      const deep = DEPTH + (row.behind ? CORRIDOR : 0);
+      if (step) put(model, box(width + 0.1, step * STEP, deep), matte.base, 0, (step * STEP) / 2 - 0.02, edge - deep / 2);
+      if (row.behind) put(model, box(width, 0.12, CORRIDOR), matte.low, 0, floor - 0.06, edge - CORRIDOR / 2, false);
+      const z = edge - deep + DEPTH / 2;
+      edge -= deep;
       const stretch = width / row.width;
       let x = -width / 2;
       for (const room of row.rooms) {
@@ -490,7 +505,7 @@ export function createHouse(host, { onTouch }) {
         buildRoom(room, x + own / 2, z, floor, own);
         x += own;
       }
-    });
+    }
     garden.forEach((device, i) => {
       const group = new THREE.Group();
       group.position.set(spread(garden.length, width, i), 0, depth / 2 - 1.4);
@@ -529,7 +544,7 @@ export function createHouse(host, { onTouch }) {
     const corners = [-1, 1].flatMap((x) => [-1, 1].flatMap((z) => [
       new THREE.Vector3((x * (width + 1)) / 2, 0, (z * (depth + 1)) / 2),
       new THREE.Vector3((x * (width + 1)) / 2, z < 0 ? height : WALL, (z * (depth + 1)) / 2)]));
-    const direction = new THREE.Vector3(0.1, 0.5, 1).normalize();
+    const direction = new THREE.Vector3(0.1, size.steep ? 0.95 : 0.5, 1).normalize();
     for (let distance = 6; distance < 400; distance *= 1.04) {
       controls.target.set(0, height * 0.35 + distance * 0.1, 0);
       camera.position.copy(controls.target).addScaledVector(direction, distance);

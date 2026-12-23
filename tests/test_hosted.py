@@ -214,7 +214,7 @@ try {
   out.clock = one(".sim-clock").textContent;
   show(3600000);
   one("[data-device=d0]").click();
-  await until(() => all(".sim-stage .chip").length === 1);
+  await until(() => all(".chips:not(.floors) .chip").length === 1);
   const morning = show(3600000);
   out.touched = morning[0] !== "" && !morning[2];
   // the time given to frames stands still without a window, so they get a clock that goes
@@ -379,6 +379,9 @@ ROOMS_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
   out.lists = [rooms(), one(".filters select")].map((select) => options(select).includes("Spiżarnia"));
   pick(rooms(), "Spiżarnia");
   out.group = Boolean(one("tr.group", "Spiżarnia (1)"));
+  const level = one("tr[data-device=d0] input[aria-label=Piętro]");
+  level.value = "3";
+  level.dispatchEvent(new Event("change", { bubbles: true }));
   one(".card-head button", "Dodaj urządzenie").click();
   type(one(".dialog input"), "Półka");
   pick(one(".dialog select"), "Spiżarnia");
@@ -398,7 +401,8 @@ ROOMS_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
   const now = await until(() => saved().places.some((p) => p.label === "Spiżarnia") && saved());
   const room = now.places.find((p) => p.label === "Spiżarnia").id;
   out.saved = [now.devices.filter((d) => d.placeId === room).map((d) => d.label),
-    now.devices.some((d) => d.label === "Lampa ze skryptu")];
+    now.devices.some((d) => d.label === "Lampa ze skryptu"), now.devices.find((d) => d.id === "d0").floor,
+    now.devices.filter((d) => "floor" in d).length];
   out.banner = one("#banner").textContent;
 } catch (e) { out.crash = String(e.stack); }
 document.getElementById("out").textContent = JSON.stringify(out);
@@ -409,6 +413,7 @@ MODEL_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
   await until(() => one(".code .line"));
   const day = saved();
   day.revision += 1;
+  day.devices[1].floor = 2; // its room is on the floor 1
   day.scripts = [{ id: "z", name: "Dom", runNote: "o 20:00", tiles: [
     { id: "a", kind: "output_on", params: { device: "d0" } }, { id: "b", kind: "roller_down", params: { device: "d1" } }] }];
   localStorage.setItem("deimic-studio", JSON.stringify(day));
@@ -426,6 +431,14 @@ MODEL_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
   const [lampLater, rollerLater, night] = await show(14 * 3600000 + 5000);
   out.states = [lamp, roller, lampLater, rollerLater, noon !== night, noon.includes("gradient")];
   out.rooms = all(".room-label").map((n) => n.textContent);
+
+  // one floor at a time
+  const shown = () => [all(".device-label").map((n) => n.dataset.device).join(), all(".house .thing").length];
+  out.floors = [all(".floors .chip").map((n) => n.textContent), shown()];
+  for (const name of ["Piętro 2", "Piętro 1", "Wszystkie piętra"]) {
+    one(".floors .chip", name).click();
+    out.floors.push(shown());
+  }
 
   // a click on the lamp, found under its label
   await show(3600000);
@@ -546,13 +559,15 @@ class BrowserStoreTests(HostedTestCase):
     def test_new_room_is_visible_to_devices_at_once(self):
         out = self.run_page(ROOMS_TEST)
         self.assertEqual((out["kept"], out["lists"], out["group"], out["both"]), (True, [True, True], True, True))
-        self.assertEqual(out["saved"], [["Urządzenie 0", "Półka"], True])
+        self.assertEqual(out["saved"], [["Urządzenie 0", "Półka"], True, 3, 1])
         self.assertEqual((out["summary"], out["banner"]), (False, ""))
 
     def test_model_of_the_house(self):
         out = self.run_page(MODEL_TEST, "--use-angle=swiftshader", "--enable-unsafe-swiftshader")
         self.assertEqual(out["states"], ["wyłączone", "otwarta", "włączone", "jedzie w dół, 75 %", True, True])
         self.assertEqual(out["rooms"], ["Pokój 0", "Pokój 1"])
+        self.assertEqual(out["floors"], [["Wszystkie piętra", "Piętro 1", "Piętro 2"], ["d0,d1", 2], ["d1", 1],
+                                         ["d0", 1], ["d0,d1", 2]])
         self.assertEqual((out["touched"], out["simple"], out["again"]), (True, [True, False, True], True))
 
     def test_library_is_packed_and_cached(self):

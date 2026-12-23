@@ -557,6 +557,18 @@ class TravelTimeTests(unittest.TestCase):
             saved = Store(path).load()["devices"][1]
             self.assertEqual((saved["travelUp"], saved["travelDown"], saved["placeId"]), (21.5, 19, ""))
 
+    def test_floor_of_a_device_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = sample_home()
+            home["devices"][0]["floor"] = 0
+            Store(Path(folder) / "dom.db").save(home)
+            saved = Store(Path(folder) / "dom.db").load()["devices"]
+            self.assertEqual((saved[0]["floor"], "floor" in saved[1]), (0, False))
+        for wrong in (-1, 32, "1", True, 1.5):
+            home["devices"][0]["floor"] = wrong
+            with self.assertRaises(StoreError):
+                check_shape(home)
+
     def test_nonsense_is_rejected(self):
         for wrong in (0, -5, "20", True, 601):
             home = sample_home()

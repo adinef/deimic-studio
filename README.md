@@ -17,7 +17,9 @@ Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1
    uruchamiają, a lampy, kolory, rolety i reszta domu są animowane na osi czasu. Kliknięcie urządzenia
    przełącza je od wybranej chwili, np. wciska przycisk. „Co się dzieje” wymienia tylko polecenia,
    które coś zmieniły; „Resetuj” wraca do początku. Dom jest modelem 3D ze słońcem i księżycem (w prawdziwej fazie),
-   który obracasz myszą lub dwoma palcami. „Widok prosty” pokazuje go płasko, także gdy przeglądarka nie obsługuje WebGL.
+   który obracasz myszą lub dwoma palcami. Pokoje jednego piętra stoją obok siebie w kolejności z listy
+   pomieszczeń, a przy kilku piętrach nad domem jest ich przełącznik. Urządzenie jest na piętrze swojego pomieszczenia,
+   chyba że w „Urządzeniach” wpiszesz mu inne. „Widok prosty” pokazuje dom płasko, także gdy przeglądarka nie obsługuje WebGL.
 4. **Kopiuj** jeden z wariantów (z etykietami, bez, zminifikowany) i wklej do konfiguratora.
    Wariant dłuższy niż 4095 znaków ma zablokowane kopiowanie. Najpierw użyj tam testu skryptu.
    „Komentarze” nad wariantami ustalają, co jest w wersji z etykietami: **pełne opisy** (nad każdym

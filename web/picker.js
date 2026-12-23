@@ -27,6 +27,9 @@ export function byRoom(home, devices) {
   })).filter((room) => room.devices.length);
 }
 
+// The floor set for the device itself comes before the floor of its room; null when neither is known.
+export const floorOf = (home, device) => device.floor ?? roomOf(home, device)?.levelId ?? null;
+
 export const roomFilterOptions = (home) => [["", "wszystkie pomieszczenia"],
   ...home.places.map((p) => [p.id, p.label || "bez nazwy"]), [NO_ROOM, "bez pomieszczenia"]];
 
