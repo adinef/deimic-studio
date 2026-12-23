@@ -201,9 +201,9 @@ const problemList = (messages) => messages.map((m) => el("p", { class: "problem"
 // New devices land in the room that is being looked at.
 const roomInFilter = (app) => (app.home.places.some((p) => p.id === filter.room) ? filter.room : "");
 
-// types: which ones to offer, all by default. done gets the new device; without it the view is redrawn.
-export function addDialog(app, { types = Object.keys(app.catalog.deviceTypes), done = () => app.render(), back = () => true } = {}) {
-  const draft = { label: "", type: types[0], address: 0, number: 0, placeId: roomInFilter(app) };
+// types: which ones to offer, all by default. preset: values to start with. done gets the new device; without it the view is redrawn.
+export function addDialog(app, { types = Object.keys(app.catalog.deviceTypes), done = () => app.render(), back = () => true, preset = {} } = {}) {
+  const draft = { label: "", type: types[0], address: 0, number: 0, placeId: roomInFilter(app), ...preset };
   const fields = el("div", { class: "form" });
   const errors = el("div", {});
   const number = (key, caption) => el("label", {}, caption, el("input", {

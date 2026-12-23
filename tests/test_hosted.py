@@ -434,6 +434,7 @@ MODEL_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
     { id: "a", kind: "output_on", params: { device: "d0" } }, { id: "b", kind: "roller_down", params: { device: "d1" } }] }];
   localStorage.setItem("deimic-studio", JSON.stringify(day));
   frame.src = "app-under-test?model#simulation";
+  (await until(() => one(".sim-settings .check", "tylko urządzenia ze skryptów"))).querySelector("input").click();
   await until(() => all(".sim-log li").length === 2 && all(".device-label").length === 2);
   const label = (id) => one(`.device-label[data-device=${id}]`);
   const show = async (at) => {
@@ -481,6 +482,108 @@ MODEL_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
   out.simple = [all(".model canvas").length === 0 || one(".model").hidden, one(".house").hidden, one(".heaven").textContent !== ""];
   one(".sim-player button", "Widok 3D").click();
   out.again = Boolean(await until(() => !one(".model").hidden && all(".device-label").length === 2));
+} catch (e) { out.crash = String(e.stack); }
+document.getElementById("out").textContent = JSON.stringify(out);
+</script>
+"""
+
+
+PLAN_TEST = """<!doctype html><meta charset="utf-8"><pre id="out">running</pre>
+<script type="module">
+import { DEPTH, arrange, moveItem, moveRoom, roomKind } from "./house-plan.js";
+const out = {};
+try {
+  const lamps = (room, count, type = "output") => Array.from({ length: count }, (_, i) => ({ id: `${room}-${type}${i}`, type }));
+  const room = (key, level, devices = [], label = key) => ({ key, label, level, devices });
+  const all = (plan) => plan.floors.flatMap((f) => f.rooms);
+  const apart = (list) => list.every((a, i) => list.every((b, j) => i <= j || Math.abs(a.x - b.x) >= (a.width + b.width) / 2 - 0.02
+    || Math.abs(a.z - b.z) >= (a.depth + b.depth) / 2 - 0.02));
+  const five = ["a", "b", "c", "d", "e"].map((key) => room(key, 1, lamps(key, 2)));
+  const row = arrange(five);
+  out.row = [new Set(all(row).map((r) => r.z)).size, apart(all(row)), all(row).every((r, i, list) => !i || r.x > list[i - 1].x)];
+  const crowd = arrange(Array.from({ length: 12 }, (_, i) => room(`r${i}`, i % 2, [...lamps(i, 9), ...lamps(i, 5, "roller"), ...lamps(i, 3, "heating")], i % 3 ? "Salon" : "Kuchnia")));
+  out.crowd = [crowd.floors.length, crowd.floors.every((f) => apart(f.rooms)), crowd.floors[1].y > 0,
+    all(crowd).every((r) => ["lamp", "unit", "window"].every((spot) => apart(r.items.filter((i) => i.spot === spot))))];
+  const home = arrange([room("s", 0, lamps("s", 1), "Salon"), room("k", 0, [], "Kuchnia"), room("b", 0, [], "Łazienka 2")]);
+  out.furniture = [all(home).map((r) => r.items.filter((i) => i.kind).map((i) => i.kind)), all(home).every((r) => apart(r.items))];
+  out.kinds = ["Salon", "Pokój dzieci", "WC", "Garaż", "Strych"].map(roomKind);
+  // moved by hand: the place is kept, a room that has grown does not cover the next one
+  const [first, second] = all(row);
+  const places = Object.fromEntries(all(row).map((r) => [r.key, [r.x, r.z]]));
+  const moved = arrange(five, { rooms: { ...places, b: [second.x, DEPTH] }, items: { "a-output0": [0.5, 1], "b-output0": [99, 99] } });
+  const [a, b] = all(moved);
+  out.slid = moveRoom(moved.floors[0], b, a.x + a.width - 0.5, 0).x;
+  out.moved = [b.z === DEPTH, a.items[0].x, a.items[0].z, b.items[0].x < b.width / 2];
+  const grown = arrange([room("a", 1, lamps("a", 20)), ...five.slice(1), room("new", 1)], { rooms: places });
+  out.grown = apart(all(grown));
+  const floor = row.floors[0];
+  out.legal = [moveRoom(floor, first, second.x, second.z).legal, moveRoom(floor, first, first.x, 7.1)];
+  out.inside = moveItem(first, first.items[0], 50, -50);
+  out.empty = arrange([]).floors.length;
+} catch (e) { out.crash = String(e.stack); }
+document.getElementById("out").textContent = JSON.stringify(out);
+</script>
+"""
+
+ARRANGE_TEST = MODEL_TEST.split("  const label = (id) =>")[0] + """
+  const canvas = one(".model canvas");
+  const inner = frame.contentWindow;
+  const send = (kind, x, y, target = canvas) => target.dispatchEvent(new inner.PointerEvent(kind, { clientX: x, clientY: y, bubbles: true,
+    pointerId: 1, pointerType: "mouse", buttons: kind === "pointerup" ? 0 : 1 }));
+  const hover = (x, y) => canvas.dispatchEvent(new inner.PointerEvent("pointermove", { clientX: x, clientY: y, bubbles: true, pointerId: 1, pointerType: "mouse" }));
+  const settle = async () => { for (let i = 0; i < 12; i++) { await fetch("api/catalog"); await new Promise((r) => setTimeout(r, 60)); } };
+  const corner = (name) => one(".room-label", name).getBoundingClientRect();
+  one(".floors .chip", "Piętro 1").click();
+  one(".sim-player button", "Urządź dom").click();
+  await settle();
+  out.panel = [one(".sim-catalogue").hidden, one(".sim-tools").hidden, all(".sim-catalogue .stock").length];
+
+  // a room pulled by its name towards the front
+  const before = corner("Pokój 0");
+  const [x, y] = [before.left + 30, before.top + 6];
+  send("pointerdown", x, y, one(".room-label", "Pokój 0"));
+  send("pointermove", x, y + 20);
+  send("pointermove", x, y + 40);
+  send("pointerup", x, y + 40);
+  const layout = await until(() => saved().settings.layout);
+  out.room = [layout.rooms["p0@1"]?.[1] > 1, Object.keys(layout.rooms).length];
+  await settle();
+  out.lower = corner("Pokój 0").top > before.top + 20;
+  one(".sim-tools button", "Cofnij ruch").click();
+  await until(() => !saved().settings.layout.rooms["p0@1"]);
+  await settle();
+  out.back = Math.abs(corner("Pokój 0").top - before.top) < 4;
+
+  // a lamp from the catalogue: click it, then a free place in the room
+  one(".sim-catalogue [data-type=output]").click();
+  const spot = corner("Pokój 0");
+  hover(spot.left + 30, spot.top - 8);
+  send("pointerdown", spot.left + 30, spot.top - 8);
+  send("pointerup", spot.left + 30, spot.top - 8);
+  await until(() => one(".dialog"));
+  type(one(".dialog input"), "Lampa z mapy");
+  type(all(".dialog input[type=number]")[1], "77");
+  one(".dialog .primary").click();
+  const lamp = await until(() => saved().devices.find((d) => d.label === "Lampa z mapy"));
+  out.lamp = [lamp.placeId, lamp.address, lamp.type, "floor" in lamp, saved().settings.layout.items[lamp.id].length];
+  out.drawn = Boolean(await until(() => one(`.device-label[data-device=${lamp.id}]`)));
+
+  // a new room dragged from the catalogue to the grass in front of the house
+  await settle();
+  const stock = one(".sim-catalogue [data-type=room]");
+  const from = stock.getBoundingClientRect();
+  send("pointerdown", from.left + 5, from.top + 5, stock);
+  const area = canvas.getBoundingClientRect();
+  send("pointermove", area.left + area.width / 2, area.bottom - 12, inner);
+  send("pointerup", area.left + area.width / 2, area.bottom - 12, inner);
+  await until(() => one(".dialog"));
+  type(one(".dialog input"), "Kuchnia");
+  one(".dialog .primary").click();
+  const kitchen = await until(() => saved().places.find((p) => p.label === "Kuchnia"));
+  out.kitchen = [kitchen.levelId, Boolean(saved().settings.layout.rooms[`${kitchen.id}@1`]), Boolean(await until(() => one(".room-label", "Kuchnia")))];
+  one(".sim-player button", "Gotowe").click();
+  out.closed = one(".sim-catalogue").hidden;
+  out.banner = one("#banner").textContent;
 } catch (e) { out.crash = String(e.stack); }
 document.getElementById("out").textContent = JSON.stringify(out);
 </script>
@@ -582,10 +685,28 @@ class BrowserStoreTests(HostedTestCase):
     def test_model_of_the_house(self):
         out = self.run_page(MODEL_TEST, "--use-angle=swiftshader", "--enable-unsafe-swiftshader")
         self.assertEqual(out["states"], ["wyłączone", "otwarta", "włączone", "jedzie w dół, 75 %", True, True])
-        self.assertEqual(out["rooms"], ["Pokój 0", "Pokój 1"])
+        self.assertEqual(sorted(out["rooms"])[:2], ["Pokój 0", "Pokój 1"])
         self.assertEqual(out["floors"], [["Wszystkie piętra", "Piętro 1", "Piętro 2"], ["d0,d1", 2], ["d1", 1],
                                          ["d0", 1], ["d0,d1", 2]])
         self.assertEqual((out["touched"], out["simple"], out["again"]), (True, [True, False, True], True))
+
+    def test_plan_of_the_house(self):
+        out = self.run_page(PLAN_TEST)
+        self.assertEqual((out["row"], out["crowd"], out["grown"]), ([1, True, True], [2, True, True, True], True))
+        self.assertEqual(out["furniture"], [[["sofa", "table", "plant"], ["counter", "dining"], ["tub", "basin"]], True])
+        self.assertEqual(out["kinds"], ["living", "bed", "bath", "garage", "other"])
+        self.assertEqual(out["moved"], [True, 0.5, 1, True])
+        self.assertEqual(out["slid"], -4)  # exactly at the wall of the first room
+        self.assertEqual((out["legal"][0], out["legal"][1]["legal"], out["legal"][1]["z"]), (False, True, 7))
+        self.assertTrue(out["inside"]["x"] < 2 and out["inside"]["z"] > -2.5)
+        self.assertEqual(out["empty"], 1)
+
+    def test_model_can_be_arranged(self):
+        out = self.run_page(ARRANGE_TEST, "--use-angle=swiftshader", "--enable-unsafe-swiftshader")
+        self.assertEqual((out["panel"], out["closed"], out["banner"]), ([False, False, 10], True, ""))
+        self.assertEqual((out["room"], out["lower"], out["back"]), ([True, 13], True, True))
+        self.assertEqual((out["lamp"], out["drawn"]), (["p0", 77, "output", False, 2], True))
+        self.assertEqual(out["kitchen"], [1, True, True])
 
     def test_library_is_packed_and_cached(self):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)

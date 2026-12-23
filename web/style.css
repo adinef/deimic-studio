@@ -512,3 +512,22 @@ main.simulation { display: grid; grid-template-rows: minmax(0, 1fr); grid-templa
 .sim-clock.fast { color: #6d7d10; }
 .floors { padding: 6px 0; }
 .room h3 small { font-weight: 400; }
+
+/* arranging the house: the catalogue takes the place of the settings */
+.sim-catalogue { overflow: auto; padding: 10px 14px; background: var(--module); border-right: 1px solid var(--line); }
+.sim-catalogue[hidden], .arranging .sim-settings, .sim-tools[hidden] { display: none; }
+.sim-catalogue .category { border: 0; margin: 0 0 10px; padding: 0; }
+.sim-catalogue h4 { margin: 0 0 5px; color: var(--tone); font-size: 13px; }
+.sim-catalogue .stock { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 5px; cursor: grab; user-select: none; }
+.sim-catalogue .stock.on { background: var(--tone); color: #fff; }
+.sim-catalogue .icon { font-size: 20px; line-height: 1; }
+.sim-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; }
+@media (max-width: 1000px) {
+  .arranging .sim-player > :not(.keep), .arranging .sim-tools small, .arranging .sim-log { display: none; } /* room for the map */
+  .arranging .sim-player { position: static; }
+  .arranging .sim-catalogue { order: -3; position: sticky; top: 0; z-index: 3; display: flex; gap: 12px; overflow-x: auto; padding: 8px 10px; border: 0; }
+  .sim-catalogue .category { display: flex; align-items: center; gap: 6px; margin: 0; }
+  .sim-catalogue h4 { display: none; }
+  .sim-catalogue .stock { width: auto; margin: 0; white-space: nowrap; }
+}
+.arranging .room-label { pointer-events: auto; cursor: grab; touch-action: none; }

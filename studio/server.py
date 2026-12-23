@@ -33,8 +33,8 @@ LOCAL_POSTS = SHARED_POSTS | {"/api/save-script", "/api/pick-folder", "/api/impo
 HOSTED_POSTS = SHARED_POSTS | {"/api/script-files", "/api/check-home"}
 
 
-@functools.lru_cache(maxsize=8)
-def _packed(file):
+@functools.lru_cache(maxsize=64)
+def _packed(file, _changed):
     return gzip.compress(file.read_bytes(), 9)
 
 
@@ -49,10 +49,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "public, max-age=604800" if library else "no-store")
-        if library:
-            self.send_header("Vary", "Accept-Encoding")
-            if body[:2] == b"\x1f\x8b":
-                self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
+        if body[:2] == b"\x1f\x8b":
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", policy)
         if download:
@@ -134,11 +133,11 @@ class Handler(BaseHTTPRequestHandler):
         file = (WEB / name).resolve()
         if file.parent != WEB or file.suffix not in MIME or not file.is_file():
             return self._error(HTTPStatus.NOT_FOUND, "Nie ma takiej strony")
-        if file.name.startswith("three."):  # large and never changes
-            packed = "gzip" in self.headers.get("Accept-Encoding", "")
-            return self._reply(HTTPStatus.OK, _packed(file) if packed else file.read_bytes(), MIME[file.suffix], library=True)
+        packed = "gzip" in self.headers.get("Accept-Encoding", "")
+        body = _packed(file, file.stat().st_mtime_ns) if packed else file.read_bytes()
         policy = WORKER_POLICY if file.name == "sim-worker.js" else PAGE_POLICY
-        self._reply(HTTPStatus.OK, file.read_bytes(), MIME[file.suffix], policy)
+        # The library is large and never changes.
+        self._reply(HTTPStatus.OK, body, MIME[file.suffix], policy, library=file.name.startswith("three."))
 
     def do_PUT(self):
         if not self._trusted():
