@@ -98,6 +98,16 @@ class SimulatorTests(unittest.TestCase):
             simple("weather", "c", metric="temp", op=">", value=25)], then=[lamp_on])],
             {"kind": "every", "minutes": 10}, weather={"temp": [20, 30]})
         hold = [simple("hold", seconds=5, variable="v1", then=[lamp_on])]
+        every = {"kind": "every", "minutes": 10}
+        cases["repeated"] = period([
+            simple("output_on", "a", device="out"), simple("rollers_many", "b", move="down", devices=["rol"]),
+            simple("rgb_set", "c", device="rgb", color="#ff0000", fade=20),
+            simple("dimmer_set", "d", device="dim", value=40, fade=1),
+            simple("log", "e", message="raz"), simple("log", "f", message="dwa"),
+            simple("udp", "g", host="10.0.0.2", port=5, data="x", crlf=False)], every, states={"rol": 4},
+            touches=[{"at": 1500000, "device": "out", "value": 0}])
+        cases["prolonged"] = period([simple("output_for", device="out", seconds=900)], every, minutes=30)
+        cases["blinking"] = period([simple("output_toggle", device="out")], every, minutes=20)
         cases["held"] = period(hold, {"kind": "on", "device": "dim"}, touches=[{"at": 1000, "device": "dim", "value": 1}])
         cases["interrupted"] = period(hold, {"kind": "on", "device": "dim"}, touches=[
             {"at": 1000, "device": "dim", "value": 1}, {"at": 2000, "device": "dim", "value": 0},
@@ -173,7 +183,17 @@ class SimulatorTests(unittest.TestCase):
         self.assertEqual(self.happened("daily"), [(1800, "Lampa w salonie: włączone")])
 
     def test_weather_changes_over_the_period(self):
-        self.assertEqual([at for at, _ in self.happened("warming")], [2400, 3000, 3600])
+        self.assertEqual([at for at, _ in self.happened("warming")], [2400])
+
+    def test_repeated_commands_are_listed_only_when_they_change_something(self):
+        first = ["Lampa w salonie: włączone", "Roleta łazienka: w dół"]
+        events = self.happened("repeated")
+        self.assertEqual([text for at, text in events if at == 0][:2], first)
+        self.assertEqual((len([1 for at, _ in events if at == 0]), [e for e in events if e[0]]), (7, [(1800, first[0])]))
+        self.assertEqual({k: len(v) for k, v in self.results["repeated"]["tracks"].items()},
+                         {"out": 3, "rol": 1, "rgb": 1, "dim": 1})
+        self.assertEqual(self.happened("prolonged"), [(0, "Lampa w salonie: włączone na 900 s")])
+        self.assertEqual([at for at, _ in self.happened("blinking")], [0, 600, 1200])
 
     def test_colour_fades_in(self):
         self.assertEqual(self.results["colour"]["tracks"]["rgb"],

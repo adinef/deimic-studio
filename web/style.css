@@ -489,7 +489,10 @@ main.simulation { display: grid; grid-template-rows: minmax(0, 1fr); grid-templa
   main.simulation > * { flex: none; }
   .sim-stage { order: -2; padding: 10px; }
   .sim-log { order: -1; }
-  .sim-player { position: sticky; top: 0; z-index: 2; padding: 6px 0; background: var(--case); }
+  .sim-player { position: sticky; top: 0; z-index: 2; gap: 6px 8px; padding: 6px 0; background: var(--case); }
+  .sim-player .wide { display: none; }
+  .sim-player select { width: 118px; }
+  .sim-player label, .sim-player .button { font-size: 14px; }
   .sim-slider { order: 1; flex: 1 1 100%; }
   .model { flex: none; height: 62vh; height: 62dvh; }
   .house { flex: none; min-height: 180px; padding: 8px; gap: 8px; }

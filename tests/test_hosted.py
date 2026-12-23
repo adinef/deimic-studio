@@ -219,6 +219,8 @@ try {
   out.touched = morning[0] !== "" && !morning[2];
   one(".sim-player button", "Odtwórz").click();
   out.playing = await until(() => Number(one(".sim-slider input").value) > 3600000);
+  one(".sim-player button[aria-label=Resetuj]").click();
+  out.reset = [one(".sim-clock").textContent.slice(0, 5), one(".sim-player button").textContent.includes("Pauza")];
   out.banner = one("#banner").textContent;
 } catch (e) { out.crash = String(e.stack); }
 document.getElementById("out").textContent = JSON.stringify(out);
@@ -528,6 +530,7 @@ class BrowserStoreTests(HostedTestCase):
         self.assertEqual((out["single"], out["joined"]), (True, [False, True, True, True]))
         self.assertEqual(out["stages"], [["", "0%", True], ["rgb(127, 0, 0)", "50%", True], ["rgb(255, 0, 0)", "100%", True]])
         self.assertEqual((out["clock"], out["touched"], out["playing"]), ("20:01:00", True, True))
+        self.assertEqual(out["reset"], ["06:00", True])
 
     def test_browser_keeps_the_data(self):
         out = self.run_page(BROWSER_TEST.replace("HOME;", json.dumps(sample_home()) + ";", 1))

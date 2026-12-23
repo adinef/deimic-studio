@@ -428,7 +428,7 @@ function drawLog(duration) {
   event.color ? el("i", { class: "swatch", style: `background:${hex(event.color)}` }) : null,
   event.text, event.source ? el("small", {}, ` ${event.source}`) : null)));
   nodes.count.textContent = events.length > LOG_LINES ? `Zdarzenia: ${events.length}, pokazane pierwsze ${LOG_LINES}`
-    : events.length ? `Zdarzenia: ${events.length}` : "Nic się nie wydarzyło w tym przedziale.";
+    : events.length ? `Zdarzenia: ${events.length}` : "Nic się nie zmieniło w tym przedziale.";
   const marks = [...new Set(events.map((e) => Math.round((e.at / duration) * 400) / 4))];
   nodes.marks.replaceChildren(...marks.map((left) => el("i", { style: `left:${left}%` })));
 }
@@ -540,6 +540,11 @@ export function renderSimulation(root, application) {
         + "Polecenia dla grup ruszają tu wszystkie światła albo rolety w podanych pokojach, bo studio nie zna grup urządzeń.")),
     el("div", { class: "sim-stage" },
       el("div", { class: "sim-player" }, nodes.play,
+        el("button", { class: "button", title: "Resetuj: wróć do początku", "aria-label": "Resetuj", onclick: () => {
+          position = 0; // when it is playing, it goes on from there
+          nodes.log.scrollTop = 0;
+          paint();
+        } }, "⏮", el("span", { class: "wide" }, " Resetuj")),
         el("button", { class: "button", title: "Następne zdarzenie", onclick: () => {
           if (!result) return;
           const next = nextMoment(position);

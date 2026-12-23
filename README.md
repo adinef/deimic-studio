@@ -15,7 +15,8 @@ Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1
    Gdy brakuje urządzenia, dodasz je z listy w kafelku („+ Dodaj urządzenie…”), bez przechodzenia do zakładki „Urządzenia”.
 3. **Symulacja.** Osobna zakładka, nic nie trafia do domu. Odtwarza przedział czasu (do 7 dni): wybierasz skrypty i to, kiedy się
    uruchamiają, a lampy, kolory, rolety i reszta domu są animowane na osi czasu. Kliknięcie urządzenia
-   przełącza je od wybranej chwili, np. wciska przycisk. Dom jest modelem 3D ze słońcem i księżycem (w prawdziwej fazie),
+   przełącza je od wybranej chwili, np. wciska przycisk. „Co się dzieje” wymienia tylko polecenia,
+   które coś zmieniły; „Resetuj” wraca do początku. Dom jest modelem 3D ze słońcem i księżycem (w prawdziwej fazie),
    który obracasz myszą lub dwoma palcami. „Widok prosty” pokazuje go płasko, także gdy przeglądarka nie obsługuje WebGL.
 4. **Kopiuj** jeden z wariantów (z etykietami, bez, zminifikowany) i wklej do konfiguratora.
    Wariant dłuższy niż 4095 znaków ma zablokowane kopiowanie. Najpierw użyj tam testu skryptu.

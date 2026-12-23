@@ -45,8 +45,28 @@
     }
 
     const nameOf = (device, fallback) => (device && device.label) || fallback;
-    const say = (device, address, number, text, color) =>
-      log(`${nameOf(device, `nieznane urządzenie (${address}, ${number})`)}: ${text}`, false, color);
+
+    // Over a period scripts repeat the same commands again and again; only what changes something is worth a line.
+    const latest = {}; // what was last said about things whose state is not known
+    function logNew(subject, text) {
+      if (env.duration && latest[subject] === text) return;
+      latest[subject] = text;
+      log(text);
+    }
+    // The console and the network: silent when the previous run of the script said the same.
+    const runs = {}; // script -> { before, now }: what its last two runs said
+    world.startRun = () => { runs[world.source] = { before: runs[world.source]?.now || [], now: [] }; };
+    function logSent(text) {
+      const run = runs[world.source];
+      if (run) run.now.push(text);
+      if (!run || run.before[run.now.length - 1] !== text) log(text);
+    }
+    // changed: undefined when the state is not known, then a different text counts as a change.
+    function say(device, address, number, text, color, changed) {
+      const name = nameOf(device, `nieznane urządzenie (${address}, ${number})`);
+      if (!device || changed === undefined) logNew(device ? device.id : name, `${name}: ${text}`);
+      else if (changed || !env.duration) log(`${name}: ${text}`, false, color);
+    }
 
     // ---- time
 
@@ -78,7 +98,16 @@
       const share = last.until > last.at ? Math.min(1, (elapsed - last.at) / (last.until - last.at)) : 1;
       return last.from + (last.to - last.from) * share;
     }
+    const looks = (extra) => `${extra?.color || ""}/${Boolean(extra?.wave)}`;
+    // Would the device stay as it is, or on its way to the same value?
+    function same(device, value, extra) {
+      const state = current(states[device.id]);
+      if (missing(state) && device.type === "modbus") return false;
+      return (Number(state) || 0) === Number(value) && looks(tracks[device.id]?.at(-1)) === looks(extra);
+    }
     function record(id, to, fade = 0, extra = {}) {
+      const last = tracks[id]?.at(-1);
+      if (shown(id) === to && looks(last) === looks(extra) && (!last || (last.to === to && last.until <= elapsed))) return;
       const from = fade ? shown(id) : to;
       (tracks[id] ||= []).push({ at: elapsed, from, to, until: elapsed + fade, ...extra });
     }
@@ -90,12 +119,14 @@
       if (before !== value) world.changed(device.id, before, value);
     }
 
-    // A setter: updates the simulated state and records what happened.
-    function act(types, address, number, value, description, fade = 0, extra = {}) {
+    // A setter: updates the simulated state and records what happened. Without a value the caller
+    // changes the state later; expected is then the value it will set.
+    function act(types, address, number, value, description, fade = 0, extra = {}, expected = value) {
       const device = find(types, address, number);
+      const changed = device && expected !== undefined ? !same(device, expected, extra) : undefined;
       if (device) supersede(device);
       if (device && value !== undefined) put(device, value, fade, extra);
-      say(device, address, number, description, extra.color);
+      say(device, address, number, description, extra.color, changed);
       return device;
     }
 
@@ -114,13 +145,14 @@
         waves[device.id] = !waves[device.id];
         put(device, waves[device.id] ? 100 : 0, 0, { wave: waves[device.id] });
       }
-      say(device, a, n, device ? `${name} ${waves[device.id] ? "start" : "stop"}` : name);
+      say(device, a, n, device ? `${name} ${waves[device.id] ? "start" : "stop"}` : name, null, true);
     };
 
     // Nobody asked for it at that moment, so a period says why the light went out.
     function expire(device) {
+      const changed = !same(device, 0);
       put(device, 0);
-      if (env.duration) say(device, 0, 0, "wyłączone, minął czas");
+      if (env.duration) say(device, 0, 0, "wyłączone, minął czas", null, changed);
     }
 
     // On for some time, then off without the script.
@@ -153,29 +185,33 @@
     }
     const directions = { up: "w górę", down: "w dół", stop: "stop" };
 
+    // Both say whether anything changed.
     function drive(device, direction) {
       const roller = rollers[device.id];
-      halt(device);
+      if (roller.direction === direction) return false;
+      const stopped = halt(device);
       const up = direction === "up";
       const end = up ? 100 : 0;
-      if (roller.open === end) return;
+      if (roller.open === end) return stopped;
       const share = roller.open === null ? 1 : Math.abs(end - roller.open) / 100;
       const travel = ((up ? device.travelUp : device.travelDown) || 20) * 1000 * share;
       Object.assign(roller, { direction, at: elapsed, until: elapsed + travel, from: roller.open });
       const from = roller.open ?? 100 - end;
       (tracks[device.id] ||= []).push({ at: elapsed, from, to: end, until: elapsed + travel });
       later(travel, device, () => { Object.assign(roller, { open: end, direction: null }); });
+      return true;
     }
     function halt(device) {
       const roller = rollers[device.id];
       supersede(device);
-      if (!roller.direction) return;
+      if (!roller.direction) return false;
       const share = (elapsed - roller.at) / (roller.until - roller.at);
       const end = roller.direction === "up" ? 100 : 0;
       if (roller.from !== null) roller.open = roller.from + (end - roller.from) * share;
       const seen = roller.open ?? (100 - end) + (2 * end - 100) * share;
       Object.assign(roller, { direction: null, code: 1 });
       (tracks[device.id] ||= []).push({ at: elapsed, from: seen, to: seen, until: elapsed });
+      return true;
     }
     function rollerState(device) {
       const { direction, open, code } = rollers[device.id];
@@ -186,11 +222,12 @@
     const roller = (direction) => (a, n) => {
       const device = find(["roller"], a, n);
       let text = directions[direction];
+      let changed;
       if (device && direction === "stop") {
-        halt(device);
+        changed = halt(device);
         if (rollers[device.id].open !== null) text += `, otwarta w ok. ${Math.round(rollers[device.id].open)} %`;
-      } else if (device) drive(device, direction);
-      say(device, a, n, text);
+      } else if (device) changed = drive(device, direction);
+      say(device, a, n, text, null, changed);
     };
     const rollerOrStop = (direction) => (a, n) => {
       const device = find(["roller"], a, n);
@@ -218,12 +255,14 @@
         return Boolean((levels >>> place.levelId) & (rooms >>> place.roomId) & 1);
       });
     }
+    function sayGroup(changed, text) {
+      if (!changed.length) logNew(text, text);
+      else if (!env.duration || changed.includes(true)) log(text);
+    }
     const groupRollers = (direction) => (groups, levels, rooms, subgroup) => {
-      for (const device of inRooms(["roller"], levels, rooms)) {
-        if (direction === "stop") halt(device);
-        else drive(device, direction);
-      }
-      log(`Grupa rolet (${groups}), piętra ${levels}, pokoje ${rooms}, strony ${subgroup}: ${directions[direction]}`);
+      const reached = inRooms(["roller"], levels, rooms);
+      const changed = reached.map((device) => (direction === "stop" ? halt(device) : drive(device, direction)));
+      sayGroup(changed, `Grupa rolet (${groups}), piętra ${levels}, pokoje ${rooms}, strony ${subgroup}: ${directions[direction]}`);
     };
 
     // What a person does in the simulation: flips a switch, moves a roller.
@@ -269,7 +308,7 @@
         act(["output"], a, n, on, on ? "włączone" : "wyłączone");
       },
       set_output_set: (a, n, off, on) => timed(act(["output"], a, n, undefined,
-        `${off ? `za ${off / 10} s ` : ""}włączone na ${on / 10} s`), 1, off * 100, on * 100),
+        `${off ? `za ${off / 10} s ` : ""}włączone na ${on / 10} s`, 0, {}, 1), 1, off * 100, on * 100),
       set_dimmer_set: (a, n, v, t) => act(["dimmer", "rgb"], a, n, v, `${v} % w ${t / 100} s`, t * 10),
       set_dimmer_settime: (a, n, v, t, hold) => {
         const device = act(["dimmer", "rgb"], a, n, v, `${v} % w ${t / 100} s, zgaśnie po ${hold} s`, t * 10);
@@ -293,11 +332,14 @@
       set_roller_groupdown: groupRollers("down"),
       set_roller_groupstop: groupRollers("stop"),
       set_group: (groups, levels, rooms, subgroup, v) => {
-        for (const device of inRooms(["output", "dimmer", "rgb"], levels, rooms)) {
+        const changed = inRooms(["output", "dimmer", "rgb"], levels, rooms).map((device) => {
+          const value = device.type === "output" ? Number(v > 0) : v;
+          const differs = !same(device, value);
           supersede(device);
-          put(device, device.type === "output" ? Number(v > 0) : v);
-        }
-        log(`Grupa świateł (${groups}), piętra ${levels}, pokoje ${rooms}: ${v} %`);
+          put(device, value);
+          return differs;
+        });
+        sayGroup(changed, `Grupa świateł (${groups}), piętra ${levels}, pokoje ${rooms}: ${v} %`);
       },
       set_recuperatorset: (a, n, v) => act(["recuperator"], a, n, v, `bieg ${v}`),
       set_recuperatorstop: (a, n) => act(["recuperator"], a, n, 0, "stop"),
@@ -305,25 +347,25 @@
       set_climaoff: (a, n) => act(["climate"], a, n, 0, "wyłączona"),
       set_modbus_register: (a, n, type, v) => act(["modbus"], a, n, v, `zapis ${v}`),
       set_heatprofile: (a, n, v) => act(["heating"], a, n, undefined, `profil ${["wyłączone", "eco", "komfort", "max"][v]}`),
-      set_water_on: (a, n, minutes) => timed(act(["watering"], a, n, undefined, `podlewa ${minutes} min`), 1, 0, minutes * 60000),
+      set_water_on: (a, n, minutes) => timed(act(["watering"], a, n, undefined, `podlewa ${minutes} min`, 0, {}, 1), 1, 0, minutes * 60000),
       set_water_off: (a, n) => act(["watering"], a, n, 0, "podlewanie wyłączone"),
-      set_water_block: (until) => log(`Podlewanie zablokowane na ${Math.round((until - api.get_time_t()) / 3600)} h`),
+      set_water_block: (until) => logNew("water", `Podlewanie zablokowane na ${Math.round((until - api.get_time_t()) / 3600)} h`),
 
       set_global: (i, v) => { globals[i] = v; },
       get_global: (i) => globals[i] || 0,
       set_global_file: (i, v) => { files[i] = v; },
       get_global_file: (i) => files[i] || 0,
-      printstr: (s) => log(`Konsola: ${s}`),
-      printnum: (n) => log(`Konsola: ${n}`),
-      printfloat: (n) => log(`Konsola: ${n}`),
+      printstr: (s) => logSent(`Konsola: ${s}`),
+      printnum: (n) => logSent(`Konsola: ${n}`),
+      printfloat: (n) => logSent(`Konsola: ${n}`),
 
-      send_tcp: (host, port, data) => { log(`TCP do ${host}:${port}: ${JSON.stringify(data)}`); return data.length; },
-      send_udp: (host, port, data) => log(`UDP do ${host}:${port}: ${JSON.stringify(data)}`),
-      send_tcp_http_get: (address) => log(`HTTP GET ${address}`),
+      send_tcp: (host, port, data) => { logSent(`TCP do ${host}:${port}: ${JSON.stringify(data)}`); return data.length; },
+      send_udp: (host, port, data) => logSent(`UDP do ${host}:${port}: ${JSON.stringify(data)}`),
+      send_tcp_http_get: (address) => logSent(`HTTP GET ${address}`),
       receive_tcp: () => "",
-      send_receive_tcp_time: (host, port, data) => { log(`TCP do ${host}:${port}: ${JSON.stringify(data)}`); return ""; },
-      send_receive_tcp_http_get: (address) => { log(`HTTP GET ${address}`); return ""; },
-      send_udp_time: (host, port, data) => { log(`UDP do ${host}:${port}: ${JSON.stringify(data)}`); return ""; },
+      send_receive_tcp_time: (host, port, data) => { logSent(`TCP do ${host}:${port}: ${JSON.stringify(data)}`); return ""; },
+      send_receive_tcp_http_get: (address) => { logSent(`HTTP GET ${address}`); return ""; },
+      send_udp_time: (host, port, data) => { logSent(`UDP do ${host}:${port}: ${JSON.stringify(data)}`); return ""; },
       notification_send: (i) => log(`${nameOf(find(["notification"], null, i), `Powiadomienie ${i}`)}: wysłane`),
       notification_send_text: (i, title, text) =>
         log(`${nameOf(find(["notification"], null, i), `Powiadomienie ${i}`)}: „${title}” ${text}`),
@@ -421,7 +463,12 @@
         world.source = "";
       }
     }
-    const launch = (script) => { if (!script.broken) resume(script, script.body(...values)); };
+    const launch = (script) => {
+      if (script.broken) return;
+      world.source = script.name;
+      world.startRun();
+      resume(script, script.body(...values));
+    };
 
     const [hour, minute] = env.time.split(":").map(Number);
     for (const { at, device, value } of touches) plan(at, () => world.touch(device, value));
