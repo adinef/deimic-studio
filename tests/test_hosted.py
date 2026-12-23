@@ -1,4 +1,5 @@
 """The public version: the server keeps nothing, the browser keeps everything."""
+import gzip
 import html
 import http.client
 import json
@@ -198,6 +199,7 @@ try {
     { id: "a", kind: "rgb_set", params: { device: "d0", color: "#ff0000", fade: 20 } },
     { id: "b", kind: "roller_down", params: { device: "d1" } }] }];
   localStorage.setItem("deimic-studio", JSON.stringify(day));
+  localStorage.setItem("deimic-studio-ui", JSON.stringify({ simpleHouse: true }));
   frame.src = "app-under-test?again#simulation";
   await until(() => all(".sim-log li").length === 2);
   const show = (at) => {
@@ -294,6 +296,112 @@ document.getElementById("out").textContent = JSON.stringify(out);
 """
 
 
+CODE_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
+  await until(() => one(".code .line"));
+  // a device added from a tile
+  one(".stock", "Włącz").click();
+  const list = await until(() => one(".module.selected select"));
+  pick(list, "+ Dodaj urządzenie…");
+  await until(() => one(".dialog"));
+  out.types = [...one(".dialog").querySelectorAll("select")][1].options.length;
+  type(one(".dialog input"), "Lampa nowa");
+  one(".dialog .primary").click();
+  const added = await until(() => saved().devices.find((d) => d.label === "Lampa nowa"));
+  out.chosen = saved().scripts[0].tiles[1].params.device === added.id;
+
+  // the same from the list of many, which keeps what was marked
+  one("button.many").click();
+  one(".pick-row input").click();
+  one(".dialog-actions button", "Dodaj").click();
+  type(one(".dialog input"), "Roleta nowa");
+  one(".dialog .primary").click();
+  await until(() => one(".pick-list"));
+  one(".dialog .primary").click();
+  out.many = (await until(() => saved().scripts[0].tiles[0].params.devices.length === 2 && saved().scripts[0].tiles[0].params.devices))
+    .map((id) => saved().devices.find((d) => d.id === id).label);
+
+  // code with a mistake, then a good one
+  one(".code button", "Wklej kod").click();
+  const area = one(".code-editor");
+  out.filled = area.value.includes("set_roller_down(");
+  area.value = "sleep(1);\\nset_output_on(41 0);";
+  one(".code-actions .primary").click();
+  out.problem = await until(() => one(".code .problem") && !one(".code .problem").hidden && one(".code .problem").textContent);
+  out.marked = area.value.slice(area.selectionStart, area.selectionEnd);
+  area.value = "if (get_light() == 0) {\\n  set_output_on(41, 0);\\n  set_dimmer_set(77, 5, 30, 100);\\n}\\nfoo();";
+  one(".code-actions .primary").click();
+  await until(() => one(".dialog"));
+  out.before = saved().scripts[0].tiles.length;
+  type(one(".dialog input[type=text]"), "Kinkiet");
+  one(".dialog .primary").click();
+  await until(() => saved().scripts[0].tiles[0].kind === "if");
+  const now = saved();
+  out.tiles = [now.scripts[0].tiles.map((t) => t.kind), now.scripts[0].tiles[0].then.map((t) => now.devices.find((d) => d.id === t.params.device).label)];
+  out.note = (await until(() => one(".read-note"))).textContent;
+  await until(() => one(".code .line", "foo();"));
+  one(".script-bar button", "Cofnij").click();
+  out.undone = await until(() => saved().scripts[0].tiles[0].kind === "rollers_many");
+  one(".tab", "Urządzenia").click();
+  out.listed = ["Lampa nowa", "Roleta nowa", "Kinkiet"].map((name) => all(".card.wide td").some((n) => n.textContent.includes(name)));
+  out.banner = one("#banner").textContent;
+} catch (e) { out.crash = String(e.stack); }
+document.getElementById("out").textContent = JSON.stringify(out);
+</script>
+"""
+
+MODEL_TEST = BIG_HOME_TEST.split("  // choosing many rollers by room")[0] + """
+  await until(() => one(".code .line"));
+  const day = saved();
+  day.revision += 1;
+  day.scripts = [{ id: "z", name: "Dom", runNote: "o 20:00", tiles: [
+    { id: "a", kind: "output_on", params: { device: "d0" } }, { id: "b", kind: "roller_down", params: { device: "d1" } }] }];
+  localStorage.setItem("deimic-studio", JSON.stringify(day));
+  frame.src = "app-under-test?model#simulation";
+  await until(() => all(".sim-log li").length === 2 && all(".device-label").length === 2);
+  const label = (id) => one(`.device-label[data-device=${id}]`);
+  const show = async (at) => {
+    const slider = one(".sim-slider input");
+    slider.value = String(at);
+    slider.dispatchEvent(new Event("input"));
+    await until(() => label("d0").style.transform);
+    return [label("d0"), label("d1")].map((n) => n.lastChild.textContent).concat(one(".model").style.background);
+  };
+  const [lamp, roller, noon] = await show(6 * 3600000);
+  const [lampLater, rollerLater, night] = await show(14 * 3600000 + 5000);
+  out.states = [lamp, roller, lampLater, rollerLater, noon !== night, noon.includes("gradient")];
+  out.rooms = all(".room-label").map((n) => n.textContent);
+
+  // a click on the lamp, found under its label
+  await show(3600000);
+  const canvas = one(".model canvas");
+  const area = canvas.getBoundingClientRect();
+  const click = (x, y) => {
+    const place = { clientX: x, clientY: y, bubbles: true, pointerId: 1, pointerType: "mouse" };
+    canvas.dispatchEvent(new frame.contentWindow.PointerEvent("pointermove", place));
+    return canvas.style.cursor === "pointer";
+  };
+  const spot = label("d0").getBoundingClientRect();
+  let found = false;
+  for (let y = spot.bottom; y < spot.bottom + 80 && !found; y += 4) {
+    if (click(spot.left + spot.width / 2, y)) {
+      found = true;
+      const place = { clientX: spot.left + spot.width / 2, clientY: y, bubbles: true, pointerId: 1, pointerType: "mouse" };
+      canvas.dispatchEvent(new frame.contentWindow.PointerEvent("pointerdown", place));
+      canvas.dispatchEvent(new frame.contentWindow.PointerEvent("pointerup", place));
+    }
+  }
+  out.touched = found && Boolean(await until(() => label("d0").lastChild.textContent === "włączone"));
+  one(".sim-player button", "Widok prosty").click();
+  await until(() => !one(".house").hidden);
+  out.simple = [all(".model canvas").length === 0 || one(".model").hidden, one(".house").hidden, one(".heaven").textContent !== ""];
+  one(".sim-player button", "Widok 3D").click();
+  out.again = Boolean(await until(() => !one(".model").hidden && all(".device-label").length === 2));
+} catch (e) { out.crash = String(e.stack); }
+document.getElementById("out").textContent = JSON.stringify(out);
+</script>
+"""
+
+
 class HostedTestCase(unittest.TestCase):
     def setUp(self):
         self.server = create_hosted_server(port=0)
@@ -337,7 +445,7 @@ class HostedServerTests(HostedTestCase):
 
 @unittest.skipUnless(EDGE, "brak Edge")
 class BrowserStoreTests(HostedTestCase):
-    def run_page(self, page):
+    def run_page(self, page, *flags):
         """Serves the page next to the application and returns what it left in #out."""
         page = page.encode("utf-8")
 
@@ -361,12 +469,40 @@ class BrowserStoreTests(HostedTestCase):
         self.server.RequestHandlerClass = WithTestPage
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             dom = subprocess.run(
-                [EDGE, "--headless=new", "--disable-gpu", f"--user-data-dir={Path(folder)}/profile",
+                [EDGE, "--headless=new", *(flags or ["--disable-gpu"]), f"--user-data-dir={Path(folder)}/profile",
                  "--virtual-time-budget=20000", "--dump-dom", f"http://127.0.0.1:{self.port}/deimic/browser-test"],
                 capture_output=True, text=True, encoding="utf-8", timeout=90).stdout
         out = json.loads(html.unescape(re.search(r'<pre id="out">(.*?)</pre>', dom, re.DOTALL)[1]))
         self.assertNotIn("crash", out)
         return out
+
+    def test_code_and_devices_in_the_editor(self):
+        out = self.run_page(CODE_TEST)
+        self.assertEqual((out["types"], out["chosen"], out["filled"]), (1, True, True))
+        self.assertEqual(out["many"], ["Urządzenie 1", "Roleta nowa"])
+        self.assertIn("Linia 2: brakuje", out["problem"])
+        self.assertEqual((out["marked"], out["before"]), ("set_output_on(41 0);", 2))
+        self.assertEqual(out["tiles"], [["if", "custom"], ["Urządzenie 0", "Kinkiet"]])
+        for part in ("Odtworzono 5 kafelków.", "Dodano: Kinkiet.", "linia 5"):
+            self.assertIn(part, out["note"])
+        self.assertEqual((out["undone"], out["listed"], out["banner"]), (True, [True] * 3, ""))
+
+    def test_model_of_the_house(self):
+        out = self.run_page(MODEL_TEST, "--use-angle=swiftshader", "--enable-unsafe-swiftshader")
+        self.assertEqual(out["states"], ["wyłączone", "otwarta", "włączone", "jedzie w dół, 75 %", True, True])
+        self.assertEqual(out["rooms"], ["Pokój 0", "Pokój 1"])
+        self.assertEqual((out["touched"], out["simple"], out["again"]), (True, [True, False, True], True))
+
+    def test_library_is_packed_and_cached(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/three.core.min.js", headers={"Accept-Encoding": "gzip"})
+        response = connection.getresponse()
+        body = response.read()
+        self.assertEqual((response.getheader("Content-Encoding"), response.getheader("Cache-Control")),
+                         ("gzip", "public, max-age=604800"))
+        self.assertEqual(gzip.decompress(body), (ROOT / "web" / "three.core.min.js").read_bytes())
+        self.assertEqual(self.request("GET", "/three.core.min.js")[1], gzip.decompress(body))
 
     def test_phone(self):
         out = self.run_page(PHONE_TEST)

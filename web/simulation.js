@@ -19,6 +19,7 @@ const TRIGGERS = [["every", "co ile minut"], ["daily", "codziennie o"], ["start"
 const SPEEDS = [[1, "czas rzeczywisty"], [10, "10 s na sekundę"], [60, "1 min na sekundę"],
   [600, "10 min na sekundę"], [3600, "1 h na sekundę"]];
 const TOUCHABLE = ["output", "dimmer", "rgb", "input", "roller", "heating", "watering", "climate"];
+const MOONS = ["🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘"];
 const LONGEST = 7 * 24 * 3600 * 1000;
 const LOG_LINES = 400;
 
@@ -40,7 +41,9 @@ let worker = null;
 let timer = null;
 let round = 0;
 let nodes = {};
-let tiles = []; // [{ device, paint }]
+let house = null; // the 3D model, null while it loads or when the simple view is on
+let houseShape = "";
+let tiles = []; // [{ device, paint, describe }]
 
 // ---- how a script is started
 
@@ -193,15 +196,84 @@ function drawHouse() {
     el("h3", {}, room.label), el("div", { class: "room-devices" }, room.devices.map((device) => {
       const picture = PICTURES[device.type]();
       const text = el("small", {});
-      tiles.push({ device, paint: () => { text.textContent = picture.paint(look(device, position), device); } });
+      const describe = () => picture.paint(look(device, position), device);
+      tiles.push({ device, describe, paint: () => { text.textContent = describe(); } });
       const can = TOUCHABLE.includes(device.type);
       return el("button", {
         class: "thing", disabled: !can, "data-device": device.id,
         title: can ? "Kliknij, aby przełączyć od tej chwili" : null, onclick: () => touch(device),
       }, picture.node, el("span", {}, deviceName(device)), text);
     }))))
-    : [el("p", { class: "empty" }, "Zaznacz po lewej skrypt, który steruje jakimś urządzeniem.")]));
+    : [el("p", { class: "empty" }, "Zaznacz w ustawieniach skrypt, który steruje jakimś urządzeniem.")]));
+  nodes.house.prepend(el("div", { class: "sky-strip" }, nodes.body));
+  buildModel(devices);
   paint();
+}
+
+// ---- the 3D model
+
+const wants3d = () => prefs.simpleHouse !== true;
+
+function buildModel(devices) {
+  if (!house) return;
+  const rooms = byRoom(app.home, devices).map((room) => ({
+    label: room.label, level: app.home.places.find((p) => p.id === room.id)?.levelId ?? 0,
+    devices: room.devices.map((d) => ({ id: d.id, type: d.type, name: deviceName(d), touch: TOUCHABLE.includes(d.type) })),
+  }));
+  const shape = JSON.stringify(rooms);
+  if (shape === houseShape) return; // a rebuild would turn the camera back
+  houseShape = shape;
+  house.build(rooms);
+}
+
+async function chooseView() {
+  const mine = nodes;
+  const wanted = wants3d();
+  nodes.model.hidden = !wanted;
+  nodes.house.hidden = wanted;
+  nodes.view.textContent = wanted ? "Widok prosty" : "Widok 3D";
+  if (!wanted) {
+    house?.dispose();
+    house = null;
+    return;
+  }
+  nodes.model.replaceChildren(el("p", { class: "empty" }, "Wczytuję model domu…"));
+  try {
+    const { createHouse } = await import("./house3d.js"); // large, so only for those who look at it
+    if (mine !== nodes || !nodes.model.isConnected || !wants3d()) return;
+    house?.dispose();
+    houseShape = "";
+    house = createHouse(nodes.model, { onTouch: (id) => touch(app.home.devices.find((d) => d.id === id)) });
+    drawHouse();
+  } catch (error) {
+    if (mine !== nodes) return;
+    console.warn(error);
+    house = null;
+    nodes.model.hidden = true;
+    nodes.house.hidden = false;
+    nodes.view.hidden = true;
+    nodes.viewNote.hidden = false;
+  }
+}
+
+// Where the sun or the moon is: { day, night }, each from 0 to 1 or null.
+function heavens(hour) {
+  const [rise, set] = [settings.sunrise, settings.sunset].map((text) => {
+    const [h, m] = text.split(":").map(Number);
+    return h + m / 60;
+  });
+  if (!(set > rise)) return { day: null, night: 0.5 };
+  if (hour >= rise && hour < set) return { day: (hour - rise) / (set - rise), night: null };
+  return { day: null, night: ((hour - set + 24) % 24) / (24 - (set - rise)) };
+}
+
+const NEW_MOON = Date.UTC(2000, 0, 6, 18, 14);
+const MONTH = 29.530588 * 86400000;
+const moonPhase = (time) => Math.round(((((time - NEW_MOON) / MONTH) % 1 + 1) % 1) * 60) / 60;
+
+function weatherNow(key) {
+  const [from, to] = settings.weather[key].map((value) => Number(value) || 0);
+  return from + (to - from) * Math.min(1, position / Math.max(1, span()));
 }
 
 const span = () => utc(settings.to) - utc(settings.from);
@@ -211,13 +283,26 @@ const clock = (at) => {
 };
 
 function paint() {
-  for (const tile of tiles) tile.paint();
-  nodes.clock.textContent = Number.isFinite(span()) ? clock(position) : "";
+  if (!Number.isFinite(span())) return; // a date that is being typed
+  nodes.clock.textContent = clock(position);
   nodes.slider.value = String(position);
   const hour = Number(new Date(utc(settings.from) + position).toISOString().slice(11, 13))
     + new Date(utc(settings.from) + position).getUTCMinutes() / 60;
-  const hours = (text) => { const [h, m] = text.split(":").map(Number); return h + m / 60; };
-  nodes.house.classList.toggle("night", hour < hours(settings.sunrise) || hour >= hours(settings.sunset));
+  const sky = heavens(hour);
+  const phase = moonPhase(utc(settings.from) + position);
+  if (house) {
+    house.show({
+      devices: new Map(tiles.map(({ device, describe }) => [device.id, { ...look(device, position), text: describe() }])),
+      sky: { ...sky, phase, at: position, clouds: weatherNow("cloud"), rain: weatherNow("raining") >= 0.5 },
+    });
+  }
+  // The simple view is kept up to date even when hidden: it steps in when 3D does not work.
+  for (const tile of tiles) tile.paint();
+  nodes.house.classList.toggle("night", sky.day === null);
+  const share = sky.day ?? sky.night;
+  nodes.body.textContent = sky.day === null ? MOONS[Math.round(phase * 8) % 8] : "☀️";
+  nodes.body.style.left = `${4 + 92 * share}%`;
+  nodes.body.style.bottom = `${64 * Math.sin(Math.PI * share)}%`;
   let current = null;
   for (const line of nodes.log.children) {
     const future = Number(line.dataset.at) > position;
@@ -424,7 +509,14 @@ export function renderSimulation(root, application) {
   const known = new Set(app.home.devices.map((d) => d.id));
   touches = touches.filter((t) => known.has(t.device));
   nodes = {
-    house: el("div", { class: "house" }), log: el("ol", { class: "timeline" }), clock: el("output", { class: "sim-clock" }),
+    house: el("div", { class: "house" }), model: el("div", { class: "model" }), body: el("span", { class: "heaven" }),
+    view: el("button", { class: "button", onclick: () => {
+      prefs.simpleHouse = wants3d();
+      savePrefs();
+      chooseView().then(drawHouse);
+    } }),
+    viewNote: el("small", { hidden: true }, "Ta przeglądarka nie pokaże 3D"),
+    log: el("ol", { class: "timeline" }), clock: el("output", { class: "sim-clock" }),
     message: el("p", { class: "problem", hidden: true }), conditions: el("div", {}), touches: el("div", { class: "chips" }),
     marks: el("div", { class: "marks" }), count: el("small", {}),
     play: el("button", { class: "button primary", onclick: () => play(!playing) }, "▶ Odtwórz"),
@@ -443,7 +535,8 @@ export function renderSimulation(root, application) {
       nodes.conditions,
       el("label", { class: "check" }, el("input", { type: "checkbox", checked: settings.all,
         onchange: (e) => { settings.all = e.target.checked; drawHouse(); } }), "pokaż wszystkie urządzenia"),
-      el("p", { class: "hint" }, "Kliknij urządzenie w domu, aby je przełączyć od wybranej chwili, np. wcisnąć przycisk. "
+      el("p", { class: "hint" }, "Kliknij urządzenie w domu, aby je przełączyć od wybranej chwili, np. wcisnąć przycisk. Model obracasz myszą "
+        + "(na telefonie dwoma palcami), a kółkiem przybliżasz. "
         + "Polecenia dla grup ruszają tu wszystkie światła albo rolety w podanych pokojach, bo studio nie zna grup urządzeń.")),
     el("div", { class: "sim-stage" },
       el("div", { class: "sim-player" }, nodes.play,
@@ -455,9 +548,11 @@ export function renderSimulation(root, application) {
         nodes.clock, el("div", { class: "sim-slider" }, nodes.slider, nodes.marks),
         selectBox(SPEEDS, settings.speed, (speed) => { settings.speed = speed; }),
         el("label", { class: "check" }, el("input", { type: "checkbox", checked: settings.skip,
-          onchange: (e) => { settings.skip = e.target.checked; } }), "pomijaj bezczynność")),
-      nodes.message, nodes.touches, nodes.house),
+          onchange: (e) => { settings.skip = e.target.checked; } }), "pomijaj bezczynność"), nodes.view, nodes.viewNote),
+      nodes.message, nodes.touches, nodes.model, nodes.house),
     el("aside", { class: "sim-log" }, el("div", { class: "sim-log-head" }, el("h3", {}, "Co się dzieje"), nodes.count), nodes.log));
+  house = null;
+  chooseView();
   drawHouse();
   calculate();
 }

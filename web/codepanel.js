@@ -8,7 +8,8 @@ const SHORT = { full: "opis", plain: "bez", min: "min" }; // captions under the 
 const COMMENT_MODES = [["full", "pełne opisy nad poleceniami"], ["names", "tylko nazwy urządzeń"]];
 const TOAST_DELAY = 800;
 
-export function createCodePanel(getApp, lightTile, regenerate, hide) {
+// read: turns typed code into tiles, throws when the code is wrong.
+export function createCodePanel(getApp, lightTile, regenerate, hide, read) {
   const node = el("aside", { class: "code" });
   const strip = el("div", { class: "copy-strip" }); // copying while the panel is hidden
   const toast = document.getElementById("limit-toast");
@@ -18,6 +19,8 @@ export function createCodePanel(getApp, lightTile, regenerate, hide) {
   let toastTimer = null;
   let dismissed = "";
   let savedNote = null;
+  let keepNote = false; // the note is about the code that is just coming
+  let editor = null; // the text field, while code is being pasted
 
   // Which message the corner should show, or "" when the script fits as it is.
   function limitMessage() {
@@ -139,12 +142,51 @@ export function createCodePanel(getApp, lightTile, regenerate, hide) {
     }));
   }
 
+  function startEditing() {
+    const problem = el("p", { class: "problem", hidden: true });
+    const area = el("textarea", { class: "code-input code-editor", spellcheck: "false", autocapitalize: "off",
+      "aria-label": "Kod skryptu", placeholder: "Wklej tu skrypt, np.\nif (get_weather_temp() > 25) {\n  set_roller_down(11, 1);\n}" });
+    area.value = script.tiles.length ? result.variants[view].code : "";
+    const go = el("button", { class: "button primary", onclick: async () => {
+      go.disabled = true;
+      problem.hidden = true;
+      try {
+        await read(area.value);
+      } catch (error) {
+        problem.textContent = error.message;
+        problem.hidden = false;
+        const line = Number(error.message.match(/^Linia (\d+)/)?.[1]);
+        if (line) { // show the place
+          const lines = area.value.split("\n");
+          const start = lines.slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0);
+          area.focus();
+          area.setSelectionRange(start, start + (lines[line - 1] ?? "").length);
+        }
+      } finally {
+        go.disabled = false;
+      }
+    } }, "Odtwórz kafelki");
+    editor = [
+      el("div", { class: "code-head" }, el("h3", {}, "Wklej lub zmień kod")),
+      el("p", { class: "hint" }, "Kafelki tego skryptu zostaną zastąpione. „Cofnij” przywróci poprzednie."),
+      area, problem,
+      el("div", { class: "code-actions" }, el("button", { class: "button", onclick: () => { editor = null; draw(); } }, "Anuluj"), go),
+    ];
+    draw();
+    area.focus();
+    area.select();
+  }
+
   function draw() {
     if (!result || !script) {
       strip.replaceChildren();
       return node.replaceChildren();
     }
     drawStrip();
+    if (editor) {
+      if (!node.contains(editor[2])) node.replaceChildren(...editor);
+      return undefined;
+    }
     const errors = result.problems.filter((p) => p.level === "error");
     const general = result.problems.filter((p) => !p.tileId);
     const current = result.variants[view];
@@ -173,6 +215,7 @@ export function createCodePanel(getApp, lightTile, regenerate, hide) {
         el("h3", {}, "JavaScript"),
         el("span", { class: left < 0 ? "meter over" : "meter" },
           left < 0 ? `${current.length} / ${limit}, o ${-left} za dużo` : `${current.length} / ${limit}, zostało ${left}`),
+        el("button", { class: "button", title: "Wklej skrypt i zamień go na kafelki", onclick: startEditing }, "Wklej kod"),
         el("button", { class: "button hide-code", title: "Schowaj podgląd JavaScript", onclick: hide }, "Ukryj ▸")),
       el("div", { class: left < 0 ? "bar over" : "bar" },
         el("i", { style: `width:${Math.min(100, (current.length / limit) * 100)}%` })),
@@ -200,17 +243,24 @@ export function createCodePanel(getApp, lightTile, regenerate, hide) {
     node,
     strip,
     share,
+    finishEditing(messages) {
+      editor = null;
+      savedNote = el("div", { class: "read-note" }, messages.map((text) => el("p", { class: "saved" }, text)));
+      keepNote = true;
+    },
     clear() {
       script = null;
       result = null;
       savedNote = null;
+      editor = null;
       clearTimeout(toastTimer);
       toast.hidden = true;
       strip.replaceChildren();
       node.replaceChildren();
     },
     update(current, generated) {
-      if (savedNote && result?.variants.full.code !== generated.variants.full.code) savedNote = null;
+      if (!keepNote && savedNote && result?.variants.full.code !== generated.variants.full.code) savedNote = null;
+      keepNote = false;
       script = current;
       result = generated;
       // Do not redraw under the cursor while the folder path is being typed.

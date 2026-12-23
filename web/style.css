@@ -400,6 +400,22 @@ main.simulation { display: grid; grid-template-rows: minmax(0, 1fr); grid-templa
 .sim-log li small { color: #9fa8ac; }
 @media (prefers-reduced-motion: reduce) { .bulb.wave, .arrow, .sign span.live { animation: none; } }
 
+/* the 3D house */
+.model { position: relative; flex: 1; min-height: 320px; overflow: hidden; border-radius: 4px; background: #1d2a4a; }
+.model > canvas { position: absolute; inset: 0; display: block; }
+.model > .empty { margin: 20px; color: #fff; }
+.house-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.house-labels > * { position: absolute; top: 0; left: 0; white-space: nowrap; font-size: 12px; line-height: 1.25; }
+.room-label { padding: 1px 7px; border-radius: 2px; background: var(--anthracite); color: #fff; }
+.device-label { padding: 1px 6px; border-radius: 2px; background: rgba(250, 251, 250, .82); color: var(--anthracite); text-align: center; }
+.device-label b, .device-label span { display: block; }
+.device-label b { font-weight: 600; }
+.device-label span { font-size: 11px; }
+.device-label.near { z-index: 1; background: #fff; }
+.sky-strip { position: relative; flex: 1 1 100%; height: 64px; border-radius: 4px; background: linear-gradient(#8cc4ee, #dceefa); }
+.night .sky-strip { background: linear-gradient(#0b1226, #26365a); }
+.heaven { position: absolute; font-size: 22px; line-height: 1; transform: translateX(-50%); }
+
 /* phones and narrow windows: one panel at a time; the same width is in editor.js */
 @media (max-width: 1000px) {
   input, select, textarea { font-size: 16px; min-height: 38px; } /* below 16px iOS zooms the page in */
@@ -475,6 +491,7 @@ main.simulation { display: grid; grid-template-rows: minmax(0, 1fr); grid-templa
   .sim-log { order: -1; }
   .sim-player { position: sticky; top: 0; z-index: 2; padding: 6px 0; background: var(--case); }
   .sim-slider { order: 1; flex: 1 1 100%; }
+  .model { flex: none; height: 62vh; height: 62dvh; }
   .house { flex: none; min-height: 180px; padding: 8px; gap: 8px; }
   .room { flex: 1 1 100%; padding: 8px; }
   .room-devices { gap: 4px; }
@@ -482,3 +499,10 @@ main.simulation { display: grid; grid-template-rows: minmax(0, 1fr); grid-templa
   .sim-log .timeline { max-height: 260px; }
   .sim-settings { border-right: 0; }
 }
+
+/* code into tiles */
+.code-editor { flex: 1; min-height: 160px; resize: none; white-space: pre; overflow: auto; }
+.code-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.code-head { flex-wrap: wrap; }
+.read-note { padding: 6px 10px; border-left: 4px solid var(--earth); background: #f3f6d8; }
+.read-note .saved + .saved { margin-top: 4px; }

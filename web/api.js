@@ -53,6 +53,7 @@ export async function exportHome() {
 
 export const generate = (script, home) => call("POST", "api/generate", { script, home });
 export const importDevices = (code, known) => call("POST", "api/import", { code, known });
+export const readScript = (code, home, used) => call("POST", "api/read-script", { code, home, used });
 export const checkBlock = (block) => call("POST", "api/check-block", { block });
 
 export async function saveScript(script, home) {

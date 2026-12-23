@@ -2,10 +2,10 @@
 import * as api from "./api.js";
 import { allSpecs, blockDialog } from "./blocks.js";
 import { createCodePanel } from "./codepanel.js";
-import { nextSlot, walk } from "./devices.js";
+import { addDialog, nextSlot, walk } from "./devices.js";
 import { deviceName, deviceSelect, pickDevices } from "./picker.js";
 import { prefs, resizer, savePrefs } from "./prefs.js";
-import { confirmDialog, el, newId, selectBox } from "./ui.js";
+import { confirmDialog, dialog, el, newId, selectBox } from "./ui.js";
 
 const WEEKDAYS = [[1, "pn"], [2, "wt"], [3, "śr"], [4, "cz"], [5, "pt"], [6, "so"], [0, "nd"]];
 const BODY = ["logic", "action"];
@@ -247,13 +247,15 @@ function fieldControl(tile, field) {
   switch (field.type) {
     case "device": {
       const fitting = app.home.devices.filter((d) => field.deviceTypes.includes(d.type));
+      const addOne = () => addDialog(app, { types: field.deviceTypes,
+        done: (device) => setParam(tile, field.name, device.id, true) });
       const list = deviceSelect(app, fitting, value,
         `wybierz: ${field.deviceTypes.map((t) => app.catalog.deviceTypes[t].label.toLowerCase()).join(" lub ")}`,
-        (id) => setParam(tile, field.name, id, true), common);
+        (id) => setParam(tile, field.name, id, true), common, addOne);
       if (fitting.length < MANY_DEVICES) return list;
       return el("span", { class: "device-choice" }, list, el("button", {
         class: "tool", title: "Szukaj urządzenia",
-        onclick: () => pickDevices(app, { devices: fitting, selected: [value], multiple: false,
+        onclick: () => pickDevices(app, { devices: fitting, selected: [value], multiple: false, add: addOne,
           done: ([id]) => { if (id) setParam(tile, field.name, id, true); } }),
       }, "⌕"));
     }
@@ -262,8 +264,7 @@ function fieldControl(tile, field) {
       const names = fitting.filter((d) => value.includes(d.id)).map(deviceName);
       return el("button", {
         ...common, class: "button many", title: names.join(", ") || null,
-        onclick: () => pickDevices(app, { devices: fitting, selected: value, multiple: true,
-          done: (ids) => setParam(tile, field.name, ids, true) }),
+        onclick: () => pickMany(tile, field, value),
       }, names.length ? `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` i ${names.length - 3} więcej` : ""}`
         : "wybierz urządzenia");
     }
@@ -315,6 +316,16 @@ function fieldControl(tile, field) {
         oninput: (e) => setParam(tile, field.name, e.target.value),
       });
   }
+}
+
+// Adding a device goes back to the list, with the earlier choice and the new device marked.
+function pickMany(tile, field, selected) {
+  const again = (ids) => { pickMany(tile, field, ids); return false; };
+  pickDevices(app, {
+    devices: app.home.devices.filter((d) => field.deviceTypes.includes(d.type)), selected, multiple: true,
+    done: (ids) => setParam(tile, field.name, ids, true),
+    add: (ids) => addDialog(app, { types: field.deviceTypes, back: () => again(ids), done: (device) => again([...ids, device.id]) }),
+  });
 }
 
 // "Włącz {device}" -> text and controls in reading order.
@@ -595,6 +606,68 @@ function addScript(name, template) {
   app.render();
 }
 
+// ---- code into tiles
+
+const pieces = (count, one, few, many) => `${count} ${count === 1 ? one
+  : count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14) ? few : many}`;
+
+// Asks for the names of new things first, then replaces the tiles. "Cofnij" brings the old ones back.
+function applyCode(read) {
+  const current = script();
+  const { devices, variables, places } = read.added;
+  const fresh = [...devices, ...variables, ...places];
+  const put = () => {
+    remember();
+    app.home.devices.push(...devices);
+    app.home.variables.push(...variables);
+    app.home.places.push(...places);
+    current.tiles = read.tiles;
+    selected = null;
+    const count = [];
+    walk(read.tiles, (tile) => count.push(tile));
+    const parts = [`Odtworzono ${pieces(count.length, "kafelek", "kafelki", "kafelków")}.`];
+    if (fresh.length) parts.push(`Dodano: ${fresh.map((entry) => entry.label).join(", ")}.`);
+    if (read.own.length) {
+      parts.push(`Bez odpowiednika, więc zostały jako „Własny kod”: linia ${read.own.map((own) => own.line).join(", ")}.`);
+    }
+    if (!read.exact) {
+      parts.push("Kafelki dają trochę inny kod niż wklejony, np. sprawdzają, czy odczyt się udał. Przejrzyj go przed użyciem.");
+    }
+    codePanel.finishEditing(parts);
+    commit();
+    if (PHONE.matches) showPanel("script");
+  };
+  if (!fresh.length) return put();
+  const roomChoice = [["", "bez pomieszczenia"], ...app.home.places.map((p) => [p.id, p.label || "bez nazwy"])];
+  const error = el("p", { class: "problem", hidden: true }, "Każda pozycja potrzebuje nazwy.");
+  const kind = (entry) => (entry.type ? app.catalog.deviceTypes[entry.type].label
+    : entry.slot !== undefined ? "Zmienna" : "Pomieszczenie");
+  const where = (entry) => (entry.type ? [app.catalog.deviceTypes[entry.type].address && entry.address,
+    app.catalog.deviceTypes[entry.type].number && entry.number].filter((v) => v !== null).join(", ")
+    : entry.slot ?? `${entry.levelId}, ${entry.roomId}`);
+  return dialog("Nazwij nowe pozycje", el("div", {},
+    el("p", { class: "hint" }, "Tych rzeczy z kodu nie ma jeszcze w zakładce Urządzenia. Dodam je tam."),
+    el("div", { class: "scroll" }, fresh.map((entry) => el("div", { class: "row" },
+      el("span", { class: "found" }, `${kind(entry)} ${where(entry)}`),
+      el("input", { type: "text", value: entry.label, oninput: (e) => { entry.label = e.target.value; } }),
+      entry.type ? selectBox(roomChoice, entry.placeId, (room) => { entry.placeId = room; }) : null))), error), [
+    { label: "Anuluj", run: () => true },
+    { label: "Dodaj i odtwórz kafelki", primary: true, run: () => {
+      error.hidden = fresh.every((entry) => entry.label.trim());
+      if (error.hidden) put();
+      return error.hidden;
+    } },
+  ]);
+}
+
+async function readCode(code) {
+  const current = script();
+  const used = [];
+  walk(current.tiles, (tile) => used.push(...Object.values(tile.params).flat()));
+  const read = await api.readScript(code, app.home, used.filter((value) => typeof value === "string"));
+  if (script() === current) applyCode(read);
+}
+
 function togglePanel(key) {
   prefs[key] = !prefs[key];
   savePrefs();
@@ -678,7 +751,7 @@ export function renderEditor(root, application) {
   nodes.tiles = el("div", { class: "stock-list" });
   nodes.groups = el("div", { class: "chips group-filter" });
   nodes.rail = el("div", { class: "rail", onclick: () => { selected = null; markSelected(); } });
-  codePanel ??= createCodePanel(() => app, lightTile, scheduleGenerate, () => togglePanel("codeHidden"));
+  codePanel ??= createCodePanel(() => app, lightTile, scheduleGenerate, () => togglePanel("codeHidden"), readCode);
   nodes.code = codePanel.node;
   codePanel.clear();
   const palette = el("aside", { class: "palette" },

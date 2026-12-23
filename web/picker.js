@@ -30,17 +30,27 @@ export function byRoom(home, devices) {
 export const roomFilterOptions = (home) => [["", "wszystkie pomieszczenia"],
   ...home.places.map((p) => [p.id, p.label || "bez nazwy"]), [NO_ROOM, "bez pomieszczenia"]];
 
-export function deviceSelect(app, devices, selected, placeholder, onPick, attributes) {
+// onAdd: when given, the last item of the list adds a new device.
+export function deviceSelect(app, devices, selected, placeholder, onPick, attributes, onAdd = null) {
   const rooms = byRoom(app.home, devices);
   const ids = ["", ...rooms.flatMap((room) => room.devices.map((d) => d.id))];
   const option = (d) => el("option", { value: d.id, selected: d.id === selected }, deviceName(d));
-  return el("select", { ...attributes, onchange: (e) => onPick(ids[e.target.selectedIndex]) },
-    el("option", { value: "" }, placeholder),
-    rooms.map((room) => el("optgroup", { label: room.label }, room.devices.map(option))));
+  return el("select", {
+    ...attributes,
+    onchange: (e) => {
+      if (e.target.selectedIndex < ids.length) return onPick(ids[e.target.selectedIndex]);
+      e.target.selectedIndex = Math.max(0, ids.indexOf(selected));
+      return onAdd();
+    },
+  },
+  el("option", { value: "" }, placeholder),
+  rooms.map((room) => el("optgroup", { label: room.label }, room.devices.map(option))),
+  onAdd ? el("option", { value: "+" }, "+ Dodaj urządzenie…") : null);
 }
 
-// Popup with a search box and a room filter. Calls done with a list of ids.
-export function pickDevices(app, { devices, selected, multiple, done }) {
+// Popup with a search box and a room filter. Calls done with a list of ids;
+// add, when given, gets the ids chosen so far and takes over to add a new device.
+export function pickDevices(app, { devices, selected, multiple, done, add = null }) {
   const chosen = new Set(selected);
   const filter = { text: "", room: "" };
   const list = el("div", { class: "scroll pick-list" });
@@ -83,6 +93,7 @@ export function pickDevices(app, { devices, selected, multiple, done }) {
   dialog(multiple ? "Wybierz urządzenia" : "Wybierz urządzenie", el("div", { class: "form" },
     el("div", { class: "filters" }, search,
       selectBox(roomFilterOptions(app.home), "", (room) => { filter.room = room; draw(); })), list, count), [
+    ...(add ? [{ label: "+ Dodaj urządzenie", run: () => { add([...chosen]); return false; } }] : []),
     { label: "Anuluj", run: () => true },
     // In the order of the list, so the script does not depend on the order of clicking.
     { label: "Wybierz", primary: true, run: () => { done(devices.filter((d) => chosen.has(d.id)).map((d) => d.id)); } },

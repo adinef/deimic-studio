@@ -185,8 +185,9 @@ const problemList = (messages) => messages.map((m) => el("p", { class: "problem"
 // New devices land in the room that is being looked at.
 const roomInFilter = (app) => (app.home.places.some((p) => p.id === filter.room) ? filter.room : "");
 
-function addDialog(app) {
-  const draft = { label: "", type: "output", address: 0, number: 0, placeId: roomInFilter(app) };
+// types: which ones to offer, all by default. done gets the new device; without it the view is redrawn.
+export function addDialog(app, { types = Object.keys(app.catalog.deviceTypes), done = () => app.render(), back = () => true } = {}) {
+  const draft = { label: "", type: types[0], address: 0, number: 0, placeId: roomInFilter(app) };
   const fields = el("div", { class: "form" });
   const errors = el("div", {});
   const number = (key, caption) => el("label", {}, caption, el("input", {
@@ -203,7 +204,7 @@ function addDialog(app) {
     fields.replaceChildren(...[
       text("label", "Etykieta", "np. Lampa w salonie"),
       el("label", {}, "Pomieszczenie", selectBox(roomOptions(app), draft.placeId, (v) => { draft.placeId = v; })),
-      el("label", {}, "Typ", selectBox(Object.entries(app.catalog.deviceTypes).map(([k, v]) => [k, v.label]),
+      el("label", {}, "Typ", selectBox(types.map((type) => [type, app.catalog.deviceTypes[type].label]),
         draft.type, (type) => { draft.type = type; draw(); })),
       spec.address ? number("address", spec.address) : null,
       spec.number ? number("number", spec.number) : null,
@@ -218,7 +219,7 @@ function addDialog(app) {
   draw();
 
   dialog("Dodaj urządzenie", el("div", {}, fields, errors), [
-    { label: "Anuluj", run: () => true },
+    { label: "Anuluj", run: back },
     {
       label: "Dodaj urządzenie",
       primary: true,
@@ -244,8 +245,7 @@ function addDialog(app) {
         }
         app.home.devices.push(device);
         app.changed();
-        app.render();
-        return true;
+        return done(device) ?? true;
       },
     },
   ]);

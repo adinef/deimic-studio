@@ -3,6 +3,8 @@
 Normally it is local and owns the data. In hosted mode it is public and keeps
 nothing: every visitor's data stays in their browser.
 """
+import functools
+import gzip
 import json
 import socket
 import subprocess
@@ -12,6 +14,7 @@ from pathlib import Path
 
 from studio import catalog, exporter, importer
 from studio.generator import generate
+from studio.reader import read_script
 from studio.store import EMPTY_HOME, ConflictError, Store, StoreError, check_shape
 from studio.validation import check_block
 
@@ -25,9 +28,14 @@ PAGE_POLICY = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 's
 # The simulator evaluates the generated code, so it gets no network at all.
 WORKER_POLICY = "default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'none'"
 
-SHARED_POSTS = {"/api/generate", "/api/import", "/api/check-block"}
+SHARED_POSTS = {"/api/generate", "/api/import", "/api/check-block", "/api/read-script"}
 LOCAL_POSTS = SHARED_POSTS | {"/api/save-script", "/api/pick-folder", "/api/import-home"}
 HOSTED_POSTS = SHARED_POSTS | {"/api/script-files", "/api/check-home"}
+
+
+@functools.lru_cache(maxsize=8)
+def _packed(file):
+    return gzip.compress(file.read_bytes(), 9)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -36,11 +44,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def _reply(self, status, body, content_type, policy=PAGE_POLICY, download=None):
+    def _reply(self, status, body, content_type, policy=PAGE_POLICY, download=None, library=False):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "public, max-age=604800" if library else "no-store")
+        if library:
+            self.send_header("Vary", "Accept-Encoding")
+            if body[:2] == b"\x1f\x8b":
+                self.send_header("Content-Encoding", "gzip")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", policy)
         if download:
@@ -122,6 +134,9 @@ class Handler(BaseHTTPRequestHandler):
         file = (WEB / name).resolve()
         if file.parent != WEB or file.suffix not in MIME or not file.is_file():
             return self._error(HTTPStatus.NOT_FOUND, "Nie ma takiej strony")
+        if file.name.startswith("three."):  # large and never changes
+            packed = "gzip" in self.headers.get("Accept-Encoding", "")
+            return self._reply(HTTPStatus.OK, _packed(file) if packed else file.read_bytes(), MIME[file.suffix], library=True)
         policy = WORKER_POLICY if file.name == "sim-worker.js" else PAGE_POLICY
         self._reply(HTTPStatus.OK, file.read_bytes(), MIME[file.suffix], policy)
 
@@ -165,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"home": body["home"]})
             elif self.path == "/api/check-block":
                 self._json({"messages": check_block(body["block"])})
+            elif self.path == "/api/read-script":
+                self._json(read_script(str(body["code"]), body["home"], body.get("used", [])))
             elif self.path == "/api/generate":
                 self._json(generate(body["script"], body["home"]))
             else:

@@ -12,9 +12,11 @@ Kliknij `start.bat` albo wpisz `python start.py`. Otworzy się `http://127.0.0.1
 1. **Urządzenia.** Najpierw dodaj pomieszczenie (nieobowiązkowo, ale ułatwia szukanie). W DEIMIC Configurator kliknij kilka urządzeń (wstawią się do kodu),
    skopiuj kod i użyj „Wklej z konfiguratora”. Potem nadaj etykiety.
 2. **Skrypty.** Nowy skrypt albo szablon. Kafelki przeciągasz na szynę lub klikasz.
+   Gdy brakuje urządzenia, dodasz je z listy w kafelku („+ Dodaj urządzenie…”), bez przechodzenia do zakładki „Urządzenia”.
 3. **Symulacja.** Osobna zakładka, nic nie trafia do domu. Odtwarza przedział czasu (do 7 dni): wybierasz skrypty i to, kiedy się
    uruchamiają, a lampy, kolory, rolety i reszta domu są animowane na osi czasu. Kliknięcie urządzenia
-   przełącza je od wybranej chwili, np. wciska przycisk.
+   przełącza je od wybranej chwili, np. wciska przycisk. Dom jest modelem 3D ze słońcem i księżycem (w prawdziwej fazie),
+   który obracasz myszą lub dwoma palcami. „Widok prosty” pokazuje go płasko, także gdy przeglądarka nie obsługuje WebGL.
 4. **Kopiuj** jeden z wariantów (z etykietami, bez, zminifikowany) i wklej do konfiguratora.
    Wariant dłuższy niż 4095 znaków ma zablokowane kopiowanie. Najpierw użyj tam testu skryptu.
    „Komentarze” nad wariantami ustalają, co jest w wersji z etykietami: **pełne opisy** (nad każdym
@@ -60,6 +62,17 @@ urządzenia można przenieść do pokoju za jednym razem.
 Zakładka „Urządzenia” otwiera się jako podgląd. „Edytuj” pozwala zmieniać kopię danych,
 a „Zapisz zmiany” pokazuje listę tego, co dodane, usunięte i zmienione, i dopiero po
 potwierdzeniu zapisuje. Każde usunięcie też pyta o potwierdzenie.
+
+## Kod zamieniony na kafelki
+
+„Wklej kod” w panelu JavaScript zastępuje kafelki bieżącego skryptu odtworzonymi z kodu; „Cofnij” przywraca poprzednie.
+Błąd w kodzie jest pokazany z numerem linii i nic wtedy nie zmienia.
+
+- Studio rozpoznaje kod, który samo tworzy, i typowy kod pisany ręcznie w starszym JavaScripcie (`var`, `function`).
+- Kod bez odpowiednika zostaje bez zmian jako „Własny kod”. Własne bloki też wracają w tej postaci.
+- Nieznane urządzenia, zmienne i pokoje nazywasz w okienku, a studio dodaje je do zakładki „Urządzenia”.
+- Komentarze zostają tylko we „Własnym kodzie”, pozostałe studio pisze od nowa.
+- Gdy kafelki dają inny kod niż wklejony, panel o tym mówi. Przejrzyj go wtedy przed wgraniem.
 
 ## Własne bloki
 
@@ -111,7 +124,6 @@ W panelu mikr.us domena musi wskazywać na port 9000 (HTTP). Podgląd usługi na
 ## Czego studio nie robi
 
 - Nie wgrywa skryptów do modułu i nie steruje domem.
-- Nie zamienia istniejącego JavaScriptu z powrotem na kafelki.
 - Symulacja to atrapa napisana na podstawie instrukcji (`script_help.pdf`, wersja 1.4).
   Prawdziwy moduł może zachować się inaczej. Polecenia dla grup ruszają w symulacji wszystkie światła
   albo rolety w podanych pokojach, bo studio nie zna grup urządzeń.
@@ -120,4 +132,8 @@ W panelu mikr.us domena musi wskazywać na port 9000 (HTTP). Podgląd usługi na
 
     python -m unittest discover tests
 
-Test symulatora potrzebuje Microsoft Edge (bez niego jest pomijany).
+Testy symulatora i strony potrzebują Microsoft Edge (bez niego są pomijane).
+
+## Cudzy kod
+
+Model domu rysuje [three.js](https://threejs.org) 0.185.0 (licencja MIT, © 2010-2026 Three.js Authors), pliki `web/three.*`.
